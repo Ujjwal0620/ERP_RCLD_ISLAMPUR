@@ -145,7 +145,8 @@ export default async function IdCardIssuePage({
           total,
           issued: counts.issued,
           pending: counts.pending,
-         
+          diploma: counts.diploma,
+          coding: counts.coding
         }}
       />
 

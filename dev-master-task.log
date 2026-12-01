@@ -1,0 +1,29 @@
+   ▲ Next.js 15.5.29
+   - Local:        http://localhost:3000
+   - Network:      http://192.168.0.100:3000
+   - Environments: .env
+
+ ✓ Starting...
+ ✓ Ready in 3.2s
+ ○ Compiling /api/auth/login ...
+ ✓ Compiled /api/auth/login in 1002ms (469 modules)
+ POST /api/auth/login 200 in 3736ms
+ ✓ Compiled /middleware in 266ms (161 modules)
+ ○ Compiling /dashboard/students/register ...
+ ✓ Compiled /dashboard/students/register in 2.8s (903 modules)
+ GET /dashboard/students/register 200 in 4176ms
+ ○ Compiling /dashboard/students ...
+ ✓ Compiled /dashboard/students in 1855ms (925 modules)
+ GET /dashboard/students 200 in 4642ms
+ ○ Compiling /api/students ...
+ ✓ Compiled /api/students in 592ms (928 modules)
+ GET /api/students?limit=1 200 in 1581ms
+ ○ Compiling /dashboard/students/[id] ...
+ ✓ Compiled /dashboard/students/[id] in 903ms (945 modules)
+ GET /dashboard/students/6b094d1d60b8af822f09c337 200 in 4164ms
+ ○ Compiling /dashboard/students/[id]/edit ...
+ ✓ Compiled /dashboard/students/[id]/edit in 982ms (961 modules)
+ GET /dashboard/students/6b094d1d60b8af822f09c337/edit 200 in 3897ms
+ ○ Compiling /dashboard/students/[id]/registration-print ...
+ ✓ Compiled /dashboard/students/[id]/registration-print in 838ms (966 modules)
+ GET /dashboard/students/6b094d1d60b8af822f09c337/registration-print 200 in 4253ms

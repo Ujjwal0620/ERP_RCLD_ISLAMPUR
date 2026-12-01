@@ -1,0 +1,6 @@
+import mongoose,{Schema,type Model} from "mongoose";
+const schema=new Schema({batchId:{type:Schema.Types.ObjectId,ref:"ImportJob",required:true,index:true},sheet:{type:String,required:true},sourceRow:{type:Number,required:true},kind:{type:String,enum:["STUDENT","PAYMENT"],required:true,index:true},raw:{type:Schema.Types.Mixed,required:true},normalized:{type:Schema.Types.Mixed,default:{}},fingerprint:{type:String,required:true,unique:true},status:{type:String,enum:["PENDING","CREATED","LINKED","IMPORTED","UNMATCHED","SKIPPED","ERROR"],default:"PENDING",index:true},issues:{type:[Schema.Types.Mixed],default:[]},studentId:{type:Schema.Types.ObjectId,ref:"Student"},ledgerEntryId:{type:Schema.Types.ObjectId,ref:"FeeLedgerEntry"},message:{type:String}},{timestamps:true,strict:"throw"});
+schema.index({batchId:1,kind:1,sourceRow:1},{unique:true});
+export type ImportRowDocument=mongoose.InferSchemaType<typeof schema>;
+const ImportRow=(mongoose.models.ImportRow as Model<ImportRowDocument>)||mongoose.model<ImportRowDocument>("ImportRow",schema);
+export default ImportRow;

@@ -1,0 +1,6 @@
+import mongoose,{Schema,type Model} from "mongoose";
+const schema=new Schema({fileName:{type:String,required:true},fileHash:{type:String,required:true,index:true},status:{type:String,enum:["PREVIEW","COMMITTING","COMPLETED","PARTIAL","FAILED"],default:"PREVIEW",index:true},createdBy:{type:Schema.Types.ObjectId,ref:"User",required:true},studentRows:{type:Number,default:0},paymentRows:{type:Number,default:0},studentSummary:{type:Schema.Types.Mixed,default:{}},paymentSummary:{type:Schema.Types.Mixed,default:{}},committedStudents:{type:Number,default:0},linkedStudents:{type:Number,default:0},createdEnrollments:{type:Number,default:0},importedPayments:{type:Number,default:0},unmatchedPayments:{type:Number,default:0},errors:{type:[String],default:[]},completedAt:{type:Date}},{timestamps:true,strict:"throw"});
+schema.index({fileHash:1,createdBy:1});
+export type ImportJobDocument=mongoose.InferSchemaType<typeof schema>;
+const ImportJob=(mongoose.models.ImportJob as Model<ImportJobDocument>)||mongoose.model<ImportJobDocument>("ImportJob",schema);
+export default ImportJob;

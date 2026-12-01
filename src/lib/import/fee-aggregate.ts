@@ -1,0 +1,255 @@
+import Course from "@/models/Course";
+import FeePayment from "@/models/FeePayment";
+import Student from "@/models/Student";
+import StudentFee from "@/models/StudentFee";
+import { buildStudentFeeSummary, normalizeFeeStCode } from "@/lib/fees/student-fee-summary";
+
+const toNumber = (value: unknown): number => {
+  const parsed = Number(value ?? 0);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+type StudentLean = {
+  _id: unknown;
+  stCode?: string | null;
+  normalizedStCode?: string | null;
+  studentNumber?: string | null;
+  course?: string | null;
+  courseName?: string | null;
+  totalFee?: number | null;
+  fee?: number | null;
+};
+
+async function masterFeeForCourse(course: string): Promise<number | null> {
+  if (!course) return null;
+  const master = await Course.findOne({
+    $or: [
+      { code: course.toUpperCase() },
+      { code: String(course).toUpperCase() },
+      { name: course }
+    ]
+  }).select("totalFeePaise").lean();
+  if (!master || master.totalFeePaise == null) return null;
+  return Number(master.totalFeePaise) / 100;
+}
+
+/**
+ * Deterministically recompute a student's fee totals from the deduplicated
+ * payment records. No $inc is used, so repeated imports are safe.
+ */
+export async function recalculateStudentFees(studentId: unknown): Promise<void> {
+  if (!studentId) return;
+  const student = await Student.findById(studentId)
+    .select("_id stCode normalizedStCode studentNumber course courseName totalFee fee")
+    .lean<StudentLean>();
+  if (!student) return;
+
+  const stCode = normalizeFeeStCode(student.stCode || student.normalizedStCode || student.studentNumber);
+  const course = String(student.course || student.courseName || "");
+
+  const [imported, plan, masterTotal] = await Promise.all([
+    stCode
+      ? FeePayment.find({ $or: [{ normalizedStCode: stCode }, { stCode: stCode }, { studentId: student._id }] })
+          .select("stCode normalizedStCode mrNo normalizedMrNo paymentDate amountPaid course source items breakup installmentMonth paymentMode paymentMethod referenceNumber note")
+          .lean()
+      : FeePayment.find({ studentId: student._id })
+          .select("stCode normalizedStCode mrNo normalizedMrNo paymentDate amountPaid course source items breakup installmentMonth paymentMode paymentMethod referenceNumber note")
+          .lean(),
+    stCode ? StudentFee.findOne({ stCode }).lean() : StudentFee.findOne({ studentId: student._id }).lean(),
+    masterFeeForCourse(course)
+  ]);
+
+  const summary = buildStudentFeeSummary({
+    student: {
+      course,
+      totalFee: toNumber(student.totalFee) || toNumber(student.fee),
+      totalFeePaid: 0,
+      dueAmount: 0
+    },
+    plan: plan
+      ? {
+          courseFeeTotal: plan.courseFeeTotal,
+          discount: plan.discount,
+          admissionFee: plan.admissionFee,
+          registrationFee: plan.registrationFee,
+          idCardFee: plan.idCardFee
+        }
+      : null,
+    importedPayments: imported as never,
+    manualPayments: (plan?.payments ?? []) as never,
+    masterTotal
+  });
+
+  const courseFeeTotal = summary.courseFeeTotal || toNumber(student.totalFee) || toNumber(student.fee);
+  const lastRow = imported.reduce<Date | null>((latest, row) => {
+    const date = row.paymentDate ? new Date(row.paymentDate) : null;
+    return date && (!latest || date > latest) ? date : latest;
+  }, null);
+
+  await Promise.all([
+    Student.updateOne(
+      { _id: student._id },
+      {
+        $set: {
+          totalFee: courseFeeTotal,
+          fee: courseFeeTotal,
+          totalFeesPaid: summary.totalCollected,
+          totalPaid: summary.totalCollected,
+          dueAmount: summary.due,
+          feePaymentsCount: summary.receipts.length,
+          lastPaymentDate: lastRow,
+          hasFeesMapped: summary.receipts.length > 0,
+          feeStatus: summary.receipts.length === 0 && courseFeeTotal <= 0 ? "N/A" : summary.feeStatus
+        }
+      }
+    ),
+    plan
+      ? StudentFee.updateOne(
+          { _id: plan._id },
+          {
+            $set: {
+              courseFeeTotal,
+              feeStatus: summary.feeStatus
+            }
+          }
+        )
+      : Promise.resolve()
+  ]);
+}
+
+export async function recalculateStudentFeesByStCode(stCode: unknown): Promise<void> {
+  const code = normalizeFeeStCode(stCode);
+  if (!code) return;
+  const student = await Student.findOne({
+    $or: [{ stCode: code }, { normalizedStCode: code }, { studentNumber: code }]
+  }).select("_id").lean();
+  if (student) await recalculateStudentFees(student._id);
+}
+
+type BulkGroup = {
+  _id: unknown;
+  coursePaid: number;
+  totalPaid: number;
+  count: number;
+  last: Date | null;
+};
+
+/**
+ * Bulk deterministic recalculation used after a bulk import. Course-fee paid
+ * is derived from item buckets (with legacy breakup fallback). Institute extra
+ * charges are collected but never reduce the course balance due.
+ */
+export async function bulkRecalculateStudentFees(stCodes?: string[]): Promise<number> {
+  const codes = stCodes?.map((code) => normalizeFeeStCode(code)).filter(Boolean);
+  const match: Record<string, unknown> = { studentId: { $ne: null } };
+  if (codes?.length) match.$or = [{ normalizedStCode: { $in: codes } }, { stCode: { $in: codes } }];
+
+  const groups = await FeePayment.aggregate<BulkGroup>([
+    { $match: match },
+    {
+      $project: {
+        studentId: 1,
+        paymentDate: 1,
+        totalPaid: "$amountPaid",
+        coursePaid: {
+          $cond: [
+            { $gt: [{ $size: { $ifNull: ["$items", []] } }, 0] },
+            {
+              $sum: {
+                $map: {
+                  input: "$items",
+                  as: "item",
+                  in: { $cond: [{ $eq: ["$$item.feeBucket", "COURSE_FEE"] }, "$$item.amount", 0] }
+                }
+              }
+            },
+            {
+              $cond: [
+                {
+                  $gt: [
+                    {
+                      $add: [
+                        { $ifNull: ["$breakup.admissionFee", 0] },
+                        { $ifNull: ["$breakup.installment", 0] },
+                        { $ifNull: ["$breakup.courseFee", 0] },
+                        { $ifNull: ["$breakup.registrationFee", 0] },
+                        { $ifNull: ["$breakup.idCardFee", 0] },
+                        { $ifNull: ["$breakup.labCharge", 0] },
+                        { $ifNull: ["$breakup.lateFine", 0] },
+                        { $ifNull: ["$breakup.other", 0] }
+                      ]
+                    },
+                    0
+                  ]
+                },
+                {
+                  $add: [
+                    { $ifNull: ["$breakup.admissionFee", 0] },
+                    { $ifNull: ["$breakup.installment", 0] },
+                    { $ifNull: ["$breakup.courseFee", 0] }
+                  ]
+                },
+                "$amountPaid"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      $group: {
+        _id: "$studentId",
+        coursePaid: { $sum: "$coursePaid" },
+        totalPaid: { $sum: "$totalPaid" },
+        count: { $sum: 1 },
+        last: { $max: "$paymentDate" }
+      }
+    }
+  ]);
+
+  const groupMap = new Map(groups.map((group) => [String(group._id), group]));
+  const studentFilter = codes?.length
+    ? {
+        $or: [
+          { stCode: { $in: codes } },
+          { normalizedStCode: { $in: codes } },
+          { studentNumber: { $in: codes } }
+        ]
+      }
+    : {};
+  const students = await Student.find(studentFilter).select("_id totalFee fee").lean();
+  const ops = students.map((student) => {
+    const group = groupMap.get(String(student._id));
+    const coursePaid = Number(group?.coursePaid ?? 0);
+    const totalPaid = Number(group?.totalPaid ?? 0);
+    const count = Number(group?.count ?? 0);
+    const totalFee = toNumber(student.totalFee) || toNumber(student.fee);
+    const due = Math.max(0, totalFee - coursePaid);
+    const feeStatus =
+      totalFee <= 0 && count === 0
+        ? "N/A"
+        : due <= 0
+          ? "Paid"
+          : coursePaid > 0
+            ? "Partial"
+            : "Not Paid";
+    return {
+      updateOne: {
+        filter: { _id: student._id },
+        update: {
+          $set: {
+            totalFeesPaid: totalPaid,
+            totalPaid,
+            dueAmount: due,
+            feePaymentsCount: count,
+            lastPaymentDate: group?.last ?? null,
+            hasFeesMapped: count > 0,
+            feeStatus
+          }
+        }
+      }
+    };
+  });
+  if (ops.length) await Student.bulkWrite(ops as never, { ordered: false });
+  return ops.length;
+}

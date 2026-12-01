@@ -1,0 +1,316 @@
+import mongoose from "mongoose";
+import { NextResponse } from "next/server";
+import { requirePermission } from "@/lib/auth";
+import { connectToDatabase } from "@/lib/db";
+import { buildStudentFeeSummary, normalizeFeeStCode, normalizeReceiptNo } from "@/lib/fees/student-fee-summary";
+import { recalculateStudentFees } from "@/lib/import/fee-aggregate";
+import { parseSafeDate } from "@/lib/import/canonical";
+import {
+  canonicalPurpose,
+  resolveCourseFee,
+  resolveFeeBucket,
+  type FeeBucket
+} from "@/lib/student-import/course-fee-rules";
+import { allocatePaymentsFIFO, buildInstallments } from "@/lib/student-import/fee-allocation";
+import Course from "@/models/Course";
+import FeePayment from "@/models/FeePayment";
+import Student from "@/models/Student";
+import StudentFee from "@/models/StudentFee";
+
+export const runtime = "nodejs";
+
+type Params = { params: Promise<{ id: string }> };
+
+async function findStudent(id: string) {
+  const code = normalizeFeeStCode(id);
+  if (mongoose.isValidObjectId(id)) {
+    const byId = await Student.findById(id).lean();
+    if (byId) return byId;
+  }
+  if (!code) return null;
+  return Student.findOne({
+    $or: [{ stCode: code }, { normalizedStCode: code }, { studentNumber: code }]
+  }).lean();
+}
+
+type RawItem = {
+  purpose?: unknown;
+  type?: unknown;
+  feeBucket?: unknown;
+  amount?: unknown;
+  installmentMonth?: unknown;
+};
+
+function normalizeItems(raw: unknown): Array<{ purpose: string; type: string; feeBucket: FeeBucket; amount: number; installmentMonth: string }> {
+  const list = Array.isArray(raw) ? (raw as RawItem[]) : [];
+  const result: Array<{ purpose: string; type: string; feeBucket: FeeBucket; amount: number; installmentMonth: string }> = [];
+  for (const item of list) {
+    const amount = Number(item.amount ?? 0);
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+    const purpose = canonicalPurpose(item.purpose ?? item.type);
+    result.push({
+      purpose,
+      type: String(item.type ?? item.purpose ?? purpose),
+      feeBucket: resolveFeeBucket(item.feeBucket ?? purpose),
+      amount: Math.round(amount * 100) / 100,
+      installmentMonth: String(item.installmentMonth ?? "")
+    });
+  }
+  return result;
+}
+
+async function masterTotalForCourse(course: string): Promise<number | null> {
+  if (!course) return null;
+  const master = await Course.findOne({ code: course.toUpperCase() }).select("totalFeePaise").lean();
+  if (!master || master.totalFeePaise == null) return null;
+  return Number(master.totalFeePaise) / 100;
+}
+
+export async function GET(_request: Request, { params }: Params) {
+  try {
+    await requirePermission("students.read");
+    await connectToDatabase();
+    const { id } = await params;
+    const student = await findStudent(id);
+    if (!student) return NextResponse.json({ ok: false, error: "STUDENT_NOT_FOUND" }, { status: 404 });
+
+    const stCode = normalizeFeeStCode(student.stCode || student.normalizedStCode || student.studentNumber);
+    const course = String(student.course || student.courseName || "");
+    const [plan, imported, masterTotal] = await Promise.all([
+      StudentFee.findOne({ stCode }).lean(),
+      FeePayment.find({
+        $or: [{ normalizedStCode: stCode }, { stCode }, { studentId: student._id }]
+      })
+        .sort({ paymentDate: -1 })
+        .lean(),
+      masterTotalForCourse(course)
+    ]);
+
+    const summary = buildStudentFeeSummary({
+      student: {
+        course,
+        totalFee: Number(student.totalFee ?? student.fee ?? 0),
+        totalFeePaid: Number(student.totalFeesPaid ?? 0),
+        dueAmount: Number(student.dueAmount ?? 0)
+      },
+      plan: plan
+        ? {
+            courseFeeTotal: plan.courseFeeTotal,
+            discount: plan.discount,
+            admissionFee: plan.admissionFee,
+            registrationFee: plan.registrationFee,
+            idCardFee: plan.idCardFee
+          }
+        : null,
+      importedPayments: imported as never,
+      manualPayments: (plan?.payments ?? []) as never,
+      masterTotal
+    });
+
+    const rule = resolveCourseFee(course, masterTotal);
+    const schedule = buildInstallments({
+      totalFee: summary.payable,
+      admissionFee: summary.plan?.admissionFee ?? rule.admissionFee,
+      installmentCount: plan?.installmentCount || rule.installmentCount,
+      installmentAmount: plan?.installmentAmount || rule.installmentAmount,
+      admissionDate: student.admissionDate ?? student.dateOfAdmission ?? null
+    });
+    const allocation = allocatePaymentsFIFO(
+      schedule,
+      summary.receipts
+        .filter((receipt) => receipt.courseFeePaid > 0)
+        .map((receipt) => ({
+          amount: receipt.courseFeePaid,
+          paymentDate: receipt.paymentDate
+        }))
+    );
+    summary.installments = allocation.installments.map((item) => ({
+      index: item.index,
+      label: item.label,
+      amount: item.amount,
+      paid: item.paid,
+      balance: item.balance,
+      status: item.status,
+      dueDate: item.dueDate ? item.dueDate.toISOString() : null
+    }));
+
+    return NextResponse.json({
+      ok: true,
+      student: {
+        id: String(student._id),
+        stCode,
+        name: String(student.cleanName || student.fullName || student.studentName || ""),
+        course,
+        mobile: String(student.primaryPhone || student.mobileNumber || student.studentMobile || ""),
+        address: String(student.address || student.presentAddress || ""),
+        admissionDate: student.admissionDate ?? student.dateOfAdmission ?? null
+      },
+      plan: plan ?? null,
+      summary
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "FEE_LOAD_FAILED";
+    const status = message === "UNAUTHENTICATED" ? 401 : message === "FORBIDDEN" ? 403 : 500;
+    return NextResponse.json({ ok: false, error: message }, { status });
+  }
+}
+
+export async function POST(request: Request, { params }: Params) {
+  try {
+    const actor = await requirePermission("students.update");
+    await connectToDatabase();
+    const { id } = await params;
+    const student = await findStudent(id);
+    if (!student) return NextResponse.json({ ok: false, error: "STUDENT_NOT_FOUND" }, { status: 404 });
+
+    const body = await request.json().catch(() => ({})) as Record<string, unknown>;
+    const action = String(body.action ?? "payment");
+    const stCode = normalizeFeeStCode(student.stCode || student.normalizedStCode || student.studentNumber);
+    const course = String(body.course || student.course || student.courseName || "");
+    const masterTotal = await masterTotalForCourse(course);
+
+    let plan = await StudentFee.findOne({ stCode });
+    if (!plan) {
+      plan = await StudentFee.create({
+        studentId: student._id,
+        stCode,
+        normalizedStCode: stCode,
+        course,
+        courseFeeTotal: Number(student.totalFee ?? student.fee ?? 0) || resolveCourseFee(course, masterTotal).totalFee
+      });
+    }
+
+    if (action === "plan") {
+      const rule = resolveCourseFee(course, masterTotal);
+      const courseFeeTotal = Number(body.courseFeeTotal ?? plan.courseFeeTotal ?? rule.totalFee);
+      const discount = Math.max(0, Number(body.discount ?? plan.discount ?? 0));
+      const admissionFee = Math.max(0, Number(body.admissionFee ?? plan.admissionFee ?? rule.admissionFee));
+      const registrationFee = Math.max(0, Number(body.registrationFee ?? plan.registrationFee ?? 0));
+      const idCardFee = Math.max(0, Number(body.idCardFee ?? plan.idCardFee ?? 0));
+      const installmentCount = Math.max(0, Math.floor(Number(body.installmentCount ?? plan.installmentCount ?? rule.installmentCount)));
+      const installmentAmount = Math.max(0, Number(body.installmentAmount ?? plan.installmentAmount ?? rule.installmentAmount));
+      plan.courseFeeTotal = Number.isFinite(courseFeeTotal) ? courseFeeTotal : rule.totalFee;
+      plan.discount = Number.isFinite(discount) ? discount : 0;
+      plan.admissionFee = Number.isFinite(admissionFee) ? admissionFee : 0;
+      plan.registrationFee = Number.isFinite(registrationFee) ? registrationFee : 0;
+      plan.idCardFee = Number.isFinite(idCardFee) ? idCardFee : 0;
+      plan.installmentCount = Number.isFinite(installmentCount) ? installmentCount : 0;
+      plan.installmentAmount = Number.isFinite(installmentAmount) ? installmentAmount : 0;
+      plan.course = course;
+      await plan.save();
+      await recalculateStudentFees(student._id);
+      return NextResponse.json({ ok: true, plan });
+    }
+
+    const items = normalizeItems(body.items);
+    const bodyAmount = Number(body.amount ?? 0);
+    const totalAmount = items.length
+      ? items.reduce((sum, item) => sum + item.amount, 0)
+      : Number.isFinite(bodyAmount) && bodyAmount > 0
+        ? bodyAmount
+        : 0;
+    const receiptNo = String(body.receiptNo ?? body.mrNo ?? "").trim();
+    const normalizedMrNo = normalizeReceiptNo(receiptNo);
+    const date = parseSafeDate(body.paymentDate ?? new Date());
+    if (!normalizedMrNo || !totalAmount || !date.date) {
+      return NextResponse.json({ ok: false, error: "INVALID_PAYMENT" }, { status: 400 });
+    }
+    if (!items.length) {
+      items.push({
+        purpose: "Other",
+        type: "Other",
+        feeBucket: "INSTITUTE_EXTRA",
+        amount: totalAmount,
+        installmentMonth: String(body.installmentMonth ?? "")
+      });
+    }
+
+    const hasCourse = items.some((item) => item.feeBucket === "COURSE_FEE");
+    const hasExtra = items.some((item) => item.feeBucket === "INSTITUTE_EXTRA");
+    const bucket: FeeBucket | "MIXED" = hasCourse && hasExtra ? "MIXED" : hasExtra ? "INSTITUTE_EXTRA" : "COURSE_FEE";
+    const breakup = {
+      admissionFee: items.filter((item) => item.purpose === "Admission Fee").reduce((sum, item) => sum + item.amount, 0),
+      installment: items.filter((item) => item.purpose === "Installment").reduce((sum, item) => sum + item.amount, 0),
+      courseFee: items.filter((item) => item.purpose === "Course Fee" || item.purpose === "Tuition Fee").reduce((sum, item) => sum + item.amount, 0),
+      registrationFee: items.filter((item) => item.purpose === "Registration Fee").reduce((sum, item) => sum + item.amount, 0),
+      idCardFee: items.filter((item) => item.purpose === "ID Card Fee").reduce((sum, item) => sum + item.amount, 0),
+      labCharge: items.filter((item) => item.purpose === "Lab Charge").reduce((sum, item) => sum + item.amount, 0),
+      lateFine: items.filter((item) => item.purpose === "Late Fine").reduce((sum, item) => sum + item.amount, 0),
+      other: items.filter((item) => item.purpose === "Other").reduce((sum, item) => sum + item.amount, 0)
+    };
+
+    const paymentFields = {
+      receiptNo,
+      normalizedMrNo,
+      paymentDate: date.date,
+      paymentMethod: String(body.paymentMode ?? body.paymentMethod ?? "Cash"),
+      referenceNumber: String(body.referenceNumber ?? ""),
+      installmentMonth: String(body.installmentMonth ?? ""),
+      note: String(body.note ?? ""),
+      items,
+      totalAmount
+    };
+
+    const existingIndex = plan.payments.findIndex((payment) => normalizeReceiptNo(payment.receiptNo) === normalizedMrNo);
+    if (existingIndex >= 0) {
+      plan.payments[existingIndex].set(paymentFields);
+    } else {
+      plan.payments.push({ ...paymentFields, createdBy: new mongoose.Types.ObjectId(actor.id) } as never);
+    }
+    plan.course = course;
+    plan.normalizedStCode = stCode;
+    plan.studentId = student._id as never;
+    await plan.save();
+
+    const normalizedPaymentKey = `${stCode}|${normalizedMrNo}`;
+    const paymentSet = {
+      stCode,
+      normalizedStCode: stCode,
+      studentId: student._id,
+      studentNameClean: String(student.cleanName || student.fullName || ""),
+      rawStudentName: String(body.studentName ?? student.fullName ?? ""),
+      course,
+      amountPaid: totalAmount,
+      mrNo: receiptNo,
+      normalizedMrNo,
+      normalizedPaymentKey,
+      paymentDate: date.date,
+      isMappedToStudent: true,
+      source: "MANUAL",
+      feeBucket: bucket,
+      items,
+      breakup,
+      installmentMonth: String(body.installmentMonth ?? ""),
+      paymentMode: String(body.paymentMode ?? body.paymentMethod ?? "Cash"),
+      referenceNumber: String(body.referenceNumber ?? ""),
+      note: String(body.note ?? ""),
+      createdBy: actor.id
+    };
+    const existingPayment = await FeePayment.findOne({
+      $or: [{ normalizedPaymentKey }, { stCode, normalizedMrNo }, { stCode, mrNo: receiptNo }]
+    });
+    if (existingPayment) {
+      await FeePayment.updateOne({ _id: existingPayment._id }, { $set: paymentSet });
+    } else {
+      await FeePayment.create(paymentSet);
+    }
+
+    await recalculateStudentFees(student._id);
+
+    const updatedStudent = await Student.findById(student._id).select("totalFee dueAmount").lean();
+    return NextResponse.json({
+      ok: true,
+      receipt: { ...paymentFields, stCode, bucket },
+      summary: {
+        courseFee: items.filter((item) => item.feeBucket === "COURSE_FEE").reduce((sum, item) => sum + item.amount, 0),
+        instituteExtra: items.filter((item) => item.feeBucket === "INSTITUTE_EXTRA").reduce((sum, item) => sum + item.amount, 0),
+        due: Number(updatedStudent?.dueAmount ?? 0),
+        totalFee: Number(updatedStudent?.totalFee ?? 0)
+      }
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "FEE_SAVE_FAILED";
+    const status = message === "UNAUTHENTICATED" ? 401 : message === "FORBIDDEN" ? 403 : message.includes("E11000") ? 409 : 400;
+    return NextResponse.json({ ok: false, error: message }, { status });
+  }
+}

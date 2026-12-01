@@ -1,0 +1,25 @@
+
+# Dependencies
+node_modules/
+
+# Next.js generated files
+.next/
+out/
+build/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# Local student data
+public/rcld_islampur.students.json
+
+# OS files
+.DS_Store
+Thumbs.db

@@ -1,0 +1,45 @@
+{
+  "name": "rcld-islampur-erp",
+  "version": "0.2.0",
+  "private": true,
+  "engines": {
+    "node": ">=20.9.0"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "bootstrap:admin": "tsx scripts/bootstrap-super-admin.ts",
+    "test:timetable": "tsx scripts/test-timetable.ts",
+    "test:student-import": "tsx scripts/test-student-import.ts",
+    "test:canonical-import": "tsx scripts/test-canonical-import.ts",
+    "verify:exact-sync": "node scripts/verify-exact-sync.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.2",
+    "cloudinary": "^2.7.0",
+    "dotenv": "^16.6.1",
+    "exceljs": "^4.4.0",
+    "jose": "^6.1.0",
+    "jszip": "^3.10.1",
+    "lucide-react": "^0.468.0",
+    "mongoose": "^8.19.1",
+    "next": "^15.5.9",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1",
+    "xlsx": "^0.18.5",
+    "zod": "^4.1.12"
+  },
+  "devDependencies": {
+    "@eslint/eslintrc": "^3.3.1",
+    "@types/node": "^22.18.6",
+    "@types/react": "^19.1.16",
+    "@types/react-dom": "^19.1.9",
+    "eslint": "^9.37.0",
+    "eslint-config-next": "^15.5.9",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3"
+  }
+}

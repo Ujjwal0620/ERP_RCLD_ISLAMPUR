@@ -37,3 +37,7 @@
  ○ Compiling /api/dashboard/exports ...
  ✓ Compiled /api/dashboard/exports in 3.8s (1952 modules)
  GET /api/dashboard/exports?type=both&from=2026-05-15&to=2026-05-15 401 in 5306ms
+ ○ Compiling / ...
+ ✓ Compiled / in 3.8s (1245 modules)
+ ✓ Compiled in 3.1s (790 modules)
+ ✓ Compiled in 1172ms (790 modules)

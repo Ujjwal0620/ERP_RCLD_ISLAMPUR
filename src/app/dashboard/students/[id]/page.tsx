@@ -36,6 +36,42 @@ export const dynamic = "force-dynamic";
 
 type Params = { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string }> };
 
+function escapeRegex(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// Profile URLs arrive as either a Mongo _id (rows without a stCode) or a registration
+// code (stCode / normalizedStCode / studentNumber / identifier). Resolve all of them so
+// a valid student never falls through to a 404 page.
+async function findStudentForProfile(id: string) {
+  const code = normalizeStCode(id);
+  const clauses: Record<string, unknown>[] = [];
+  if (code) {
+    clauses.push({ stCode: code }, { normalizedStCode: code }, { studentNumber: code });
+  }
+  if (mongoose.isValidObjectId(id)) clauses.push({ _id: id });
+  if (clauses.length) {
+    const direct = await Student.findOne({ $or: clauses }).lean();
+    if (direct) return direct;
+  }
+  if (!code) return null;
+  const pattern = new RegExp(`^${escapeRegex(code)}$`, "i");
+  const caseInsensitive = await Student.findOne({
+    $or: [{ stCode: pattern }, { normalizedStCode: pattern }, { studentNumber: pattern }]
+  }).lean();
+  if (caseInsensitive) return caseInsensitive;
+  const identifier = await StudentIdentifier.findOne({ code: pattern }).lean();
+  if (identifier?.studentId) {
+    const byIdentifier = await Student.findById(identifier.studentId).lean();
+    if (byIdentifier) return byIdentifier;
+  }
+  if (/^\d+$/.test(code)) {
+    const byNumericCode = await Student.findOne({ stCodeNumeric: Number(code) }).lean();
+    if (byNumericCode) return byNumericCode;
+  }
+  return null;
+}
+
 export default async function StudentProfilePage({ params, searchParams }: Params) {
   try { await requirePermission("students.read"); }
   catch (error) { if (error instanceof Error && error.message === "UNAUTHENTICATED") redirect("/login"); return <div className="notice-panel"><b>Access restricted</b><p>You do not have permission to view student profiles.</p></div>; }
@@ -43,11 +79,7 @@ export default async function StudentProfilePage({ params, searchParams }: Param
   const tab = ["overview", "fees", "documents"].includes((await searchParams).tab || "") ? (await searchParams).tab! : "overview";
   await connectToDatabase();
 
-  const stCode = normalizeStCode(id);
-  const isObjectId = mongoose.isValidObjectId(id);
-  const raw = stCode
-    ? await Student.findOne({ $or: [{ stCode }, { normalizedStCode: stCode }, { studentNumber: stCode }] }).lean()
-    : isObjectId ? await Student.findById(id).lean() : null;
+  const raw = await findStudentForProfile(id);
   if (!raw) notFound();
 
   const studentId = String(raw._id);

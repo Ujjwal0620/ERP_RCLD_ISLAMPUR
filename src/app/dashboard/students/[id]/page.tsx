@@ -18,11 +18,15 @@ import StudentProfileHero from "@/components/students/profile/StudentProfileHero
 import StudentPersonalDetails from "@/components/students/profile/StudentPersonalDetails";
 import FeeLedgerClient, { type LedgerRow } from "@/components/students/FeeLedgerClient";
 import FeeReceiptWorkspace from "@/components/students/FeeReceiptWorkspace";
-import StudentFeeSummaryPanel, { type StudentFeeSummaryView } from "@/components/students/StudentFeeSummaryPanel";
+import StudentFeeLedgerPanel from "@/components/students/StudentFeeLedgerPanel";
 import StudentFeePlanEditor from "@/components/students/StudentFeePlanEditor";
 import PrintButton from "@/components/PrintButton";
 import { buildStudentFeeSummary } from "@/lib/fees/student-fee-summary";
-import { allocatePaymentsFIFO, buildInstallments } from "@/lib/student-import/fee-allocation";
+import { buildStudentFeeLedger } from "@/lib/fees/student-fee-ledger";
+import { normalizeFeePayment } from "@/lib/fees/fee-ledger";
+import FeeCharge from "@/models/FeeCharge";
+import FeeWaiver from "@/models/FeeWaiver";
+import FeeSettings from "@/models/FeeSettings";
 import { resolveCourseFee } from "@/lib/student-import/course-fee-rules";
 import StudentFee from "@/models/StudentFee";
 import Course from "@/models/Course";
@@ -50,7 +54,7 @@ export default async function StudentProfilePage({ params, searchParams }: Param
   const resolvedCode = normalizeStCode(raw.stCode ?? raw.normalizedStCode ?? "") || id;
   const student = normalizeStudentRecord(raw as Record<string, unknown>);
   const printStudent = JSON.parse(JSON.stringify(raw)) as RegistrationPrintStudent;
-  const [identifiers, enrollments, feePayments, legacyPayments, feePlan, courseMaster] = await Promise.all([
+  const [identifiers, enrollments, feePayments, legacyPayments, feePlan, courseMaster, feeSettings, feeCharges, feeWaivers] = await Promise.all([
     StudentIdentifier.find({ studentId: raw._id }).sort({ isPrimary: -1, createdAt: 1 }).lean(),
     Enrollment.find({ studentId: raw._id }).sort({ createdAt: -1 }).lean(),
     FeePayment.find({ $or: [
@@ -60,11 +64,16 @@ export default async function StudentProfilePage({ params, searchParams }: Param
     ] }).sort({ paymentDate: -1 }).lean(),
     FeeLedgerEntry.find({ studentId: raw._id }).sort({ paidAt: -1 }).limit(50).lean(),
     StudentFee.findOne({ stCode: resolvedCode }).lean(),
-    Course.findOne({ code: String(raw.course || raw.courseName || "").toUpperCase() }).select("totalFeePaise").lean()
+    Course.findOne({ code: String(raw.course || raw.courseName || "").toUpperCase() }).select("totalFeePaise").lean(),
+    FeeSettings.findOne({ key: "default" }).lean(),
+    FeeCharge.find({ studentId: raw._id }).sort({ createdAt: 1 }).lean(),
+    FeeWaiver.find({ studentId: raw._id }).sort({ monthKey: 1 }).lean()
   ]);
 
   const ledger: LedgerRow[] = feePayments.map((payment) => {
-    const storedBreakup = payment.breakup ? JSON.parse(JSON.stringify(payment.breakup)) as Record<string, unknown> : null;
+    const normalized = normalizeFeePayment(payment as never, {
+      legacyFallback: String(payment.source ?? "").toUpperCase().includes("IMPORT") ? "installment" : "other"
+    });
     return {
       id: String(payment._id),
       mrNo: String(payment.mrNo ?? ""),
@@ -72,17 +81,24 @@ export default async function StudentProfilePage({ params, searchParams }: Param
       amountPaid: Number(payment.amountPaid ?? 0),
       course: String(payment.course ?? ""),
       source: String(payment.source ?? "").toLowerCase().includes("manual") ? "Manual" : "Excel Import",
-      breakup: storedBreakup ? {
-        admissionFee: Number(storedBreakup.admissionFee ?? 0),
-        installment: Number(storedBreakup.installment ?? 0) + Number(storedBreakup.courseFee ?? 0),
-        registrationFee: Number(storedBreakup.registrationFee ?? 0),
-        idCardFee: Number(storedBreakup.idCardFee ?? 0),
-        labCharge: Number(storedBreakup.labCharge ?? 0),
-        lateFine: Number(storedBreakup.lateFine ?? 0),
-        other: Number(storedBreakup.other ?? 0)
-      } : undefined,
+      admissionFee: normalized.admissionFee,
+      installmentFee: normalized.installmentFee,
+      otherFees: normalized.otherFees,
+      otherFeesTotal: normalized.otherFeesTotal,
+      breakup: {
+        admissionFee: normalized.admissionFee,
+        installment: normalized.installmentFee,
+        registrationFee: normalized.otherFees.registrationFee,
+        idCardFee: normalized.otherFees.idCard,
+        labCharge: normalized.otherFees.labCharge,
+        lateFine: normalized.otherFees.lateFine,
+        examFee: normalized.otherFees.examFee,
+        kits: normalized.otherFees.kits,
+        certificateCorrection: normalized.otherFees.certificateCorrection,
+        other: normalized.otherFees.legacyOther
+      },
       installmentMonth: String(payment.installmentMonth ?? ""),
-      paymentMode: String(payment.paymentMode ?? ""),
+      paymentMode: normalized.paymentMode === "UNKNOWN" ? "" : normalized.paymentMode,
       referenceNumber: String(payment.referenceNumber ?? ""),
       note: String(payment.note ?? "")
     };
@@ -114,45 +130,29 @@ export default async function StudentProfilePage({ params, searchParams }: Param
     masterTotal
   });
   const feeRule = resolveCourseFee(courseValue, masterTotal);
-  const schedule = buildInstallments({
-    totalFee: feeSummary.payable,
-    admissionFee: feeSummary.plan?.admissionFee ?? feeRule.admissionFee,
-    installmentCount: feePlan?.installmentCount || feeRule.installmentCount,
-    installmentAmount: feePlan?.installmentAmount || feeRule.installmentAmount,
-    admissionDate: admDate
+  const studentLedger = buildStudentFeeLedger({
+    courseFeeTotal: feeSummary.courseFeeTotal || feeRule.totalFee,
+    discount: feePlan?.discount ?? 0,
+    admissionDate: admDate,
+    status: raw.status ?? "",
+    payments: feePayments as never,
+    waivers: feeWaivers.map((waiver) => ({
+      monthKey: waiver.monthKey,
+      amount: waiver.amount,
+      reason: waiver.reason
+    })),
+    charges: feeCharges.map((charge) => ({
+      head: charge.head,
+      amount: charge.amount,
+      waived: charge.waived,
+      note: charge.note
+    })),
+    planAssessed: {
+      registrationFee: feePlan?.registrationFee ?? 0,
+      idCard: feePlan?.idCardFee ?? 0
+    },
+    settings: feeSettings
   });
-  const allocation = allocatePaymentsFIFO(
-    schedule,
-    feeSummary.receipts
-      .filter((receipt) => receipt.courseFeePaid > 0)
-      .map((receipt) => ({ amount: receipt.courseFeePaid, paymentDate: receipt.paymentDate }))
-  );
-  const summaryView: StudentFeeSummaryView = {
-    courseFeeTotal: feeSummary.courseFeeTotal,
-    coursePaid: feeSummary.coursePaid,
-    courseDue: feeSummary.due,
-    instituteExtraCollected: feeSummary.totalInstituteExtras,
-    totalCollected: feeSummary.totalCollected,
-    receipts: feeSummary.receipts.length,
-    feeStatus: feeSummary.feeStatus,
-    discount: feeSummary.discount,
-    extras: [
-      { label: "Registration", amount: feeSummary.registrationCharges },
-      { label: "ID Card", amount: feeSummary.idCardCharges },
-      { label: "Lab", amount: feeSummary.labCharges },
-      { label: "Late fine", amount: feeSummary.lateFine },
-      { label: "Other", amount: feeSummary.otherCharges }
-    ].filter((item) => item.amount > 0),
-    installments: allocation.installments.map((item) => ({
-      index: item.index,
-      label: item.label,
-      amount: item.amount,
-      paid: item.paid,
-      balance: item.balance,
-      status: item.status,
-      dueDate: item.dueDate ? item.dueDate.toISOString() : null
-    }))
-  };
   const photoUrl = student.photoUrl;
   const printPhotoUrl = studentPhotoUrl(student as Record<string, unknown>, identifiers[0]?.code || resolvedCode);
   const cardStudent = toIdCardStudent(raw as Record<string, unknown>, identifiers[0], enrollments[0]);
@@ -175,11 +175,13 @@ export default async function StudentProfilePage({ params, searchParams }: Param
 
     <StudentProfileHero studentId={studentId} student={JSON.parse(JSON.stringify(raw)) as Record<string, unknown>} enrollment={enrollments[0] ? JSON.parse(JSON.stringify(enrollments[0])) : null} identifierCode={identifiers[0]?.code || resolvedCode} photoUrl={photoUrl} photoVersion={Number(raw.photoVersion) || 0} />
 
-    <div className="kpi-strip">
-      <div><span>Total fees paid</span><strong className="tabular-nums">{formatINR(totalPaid)}</strong></div>
-      <div><span>Total receipts</span><strong className="tabular-nums">{formatNumber(ledger.length)}</strong></div>
-      <div><span>Last payment (D_O_P)</span><strong className="tabular-nums">{formatDate(lastPayment)}</strong></div>
-      <div><span>Days since admission</span><strong className="tabular-nums">{daysSince(admDate) ?? "—"}</strong></div>
+    <div className="kpi-strip kpi-strip-6">
+      <div><span>Total fees paid</span><strong className="tabular-nums">{formatINR(studentLedger.grandTotalPaid)}</strong><small>{formatNumber(ledger.length)} receipt{ledger.length === 1 ? "" : "s"}</small></div>
+      <div><span>Main course fee paid</span><strong className="tabular-nums">{formatINR(studentLedger.totalMainPaid)}</strong><small>Admission + Installments</small></div>
+      <div><span>Others fee paid</span><strong className="tabular-nums">{formatINR(studentLedger.totalOthersPaid)}</strong><small>Non-deductible heads</small></div>
+      <div><span>Late fine due</span><strong className={`tabular-nums ${studentLedger.lateFine.totalDue > 0 ? "fee-due-amount" : ""}`}>{formatINR(studentLedger.lateFine.totalDue)}</strong><small>{studentLedger.lateFine.unpaidMonths} unpaid month{studentLedger.lateFine.unpaidMonths === 1 ? "" : "s"}</small></div>
+      <div><span>Total payable</span><strong className="tabular-nums">{formatINR(studentLedger.grandTotalPayable)}</strong><small>Course {formatINR(studentLedger.course.due)} + Others due</small></div>
+      <div><span>Last payment (D_O_P)</span><strong className="tabular-nums">{formatDate(lastPayment)}</strong><small>{daysSince(admDate) ?? "—"} days since admission</small></div>
     </div>
 
     <div className="profile-tabs">
@@ -219,16 +221,27 @@ export default async function StudentProfilePage({ params, searchParams }: Param
     </>}
 
     {tab === "fees" && <>
-      <StudentFeeSummaryPanel
-        summary={summaryView}
-        plan={feePlan ? {
-          admissionFee: Number(feePlan.admissionFee ?? 0),
-          registrationFee: Number(feePlan.registrationFee ?? 0),
-          idCardFee: Number(feePlan.idCardFee ?? 0),
-          discount: Number(feePlan.discount ?? 0),
-          installmentCount: Number(feePlan.installmentCount ?? 0),
-          installmentAmount: Number(feePlan.installmentAmount ?? 0)
-        } : null}
+      <StudentFeeLedgerPanel
+        stCode={resolvedCode}
+        initialLedger={studentLedger}
+        initialCharges={feeCharges.map((charge) => ({
+          id: String(charge._id),
+          head: charge.head,
+          amount: Number(charge.amount ?? 0),
+          note: String(charge.note ?? ""),
+          waived: Boolean(charge.waived),
+          waiverReason: String(charge.waiverReason ?? "")
+        }))}
+        initialWaivers={feeWaivers.map((waiver) => ({
+          id: String(waiver._id),
+          monthKey: String(waiver.monthKey),
+          amount: Number(waiver.amount ?? 0),
+          reason: String(waiver.reason ?? "")
+        }))}
+        settings={{
+          lateFineAmountPerMonth: Number(feeSettings?.lateFineAmountPerMonth ?? 50),
+          lateFineCutoffDay: Number(feeSettings?.lateFineCutoffDay ?? 10)
+        }}
       />
       <StudentFeePlanEditor
         stCode={resolvedCode}

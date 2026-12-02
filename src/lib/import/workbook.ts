@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx";
+import { parseSafeDate } from "@/lib/import/canonical";
 import { previewLegacyStudents, normalizeLegacyCode, financialYearForDate, paymentDeduplicationKey, courseFeeForLegacyLabel, type LegacyStudentRow } from "@/lib/import/student-import";
 
 export const STUDENT_FIELDS=["St_Code","St_Name","D_O_B","Sex","St_Father","Address","Ph_no","Qualification","Form_no","D_O_A","Course"];
@@ -15,7 +16,7 @@ const aliases:Record<string,string[]> = {
 };
 const norm=(s:unknown)=>String(s??"").toLowerCase().replace(/[._-]+/g," ").replace(/\s+/g," ").trim();
 export function workbookSheets(buffer:Buffer,fileName:string){
- const wb=XLSX.read(buffer,{type:"buffer",cellDates:true});
+ const wb=XLSX.read(buffer,{type:"buffer",cellDates:false});
  const sheets=wb.SheetNames.map(name=>{const rows=XLSX.utils.sheet_to_json<Record<string,unknown>>(wb.Sheets[name],{defval:"",raw:true});const headers=rows.length?Object.keys(rows[0]):[];return {name,headers,sampleRows:rows.slice(0,3),rows};});
  const has=(headers:string[],field:string)=>headers.some(h=>aliases[field]?.some(a=>norm(a)===norm(h)));
  const student=sheets.find(s=>has(s.headers,"St_Code")&&has(s.headers,"St_Name"))??sheets[0];
@@ -33,10 +34,5 @@ export function buildPaymentPreview(rows:Record<string,unknown>[]){
  return rows.map((row,index)=>{const code=normalizeLegacyCode(row.St_Code,row.St_Name);const amount=Number(String(row.Amt_Paid??"").replace(/,/g,""));const key=paymentDeduplicationKey({studentCode:code,receiptNo:row.MR_No,paymentDate:row.D_O_P,amount});const date=toDate(row.D_O_P);const fee=courseFeeForLegacyLabel(row.Course);return {sourceRow:index+2,raw:row,registrationCode:code,studentName:String(row.St_Name_cr||row.St_Name||"").trim().replace(/_\d+\s*$/,"").replace(/\s+/g," "),courseLabel:String(row.Course??"").trim(),amountPaid:Number.isFinite(amount)?Math.round(amount*100):0,mrNo:String(row.MR_No??"").trim().replace(/\.0$/,""),paymentDate:date,financialYear:financialYearForDate(row.D_O_P),normalizedPaymentKey:key,courseCode:fee.courseCode,issues:[...(code?[]:[{row:index+2,field:"St_Code",code:"MISSING_CODE",message:"Payment has no student code.",severity:"ERROR"}]),...(amount>0?[]:[{row:index+2,field:"Amt_Paid",code:"INVALID_AMOUNT",message:"Payment amount must be greater than zero.",severity:"ERROR"}]),...(!date?[{row:index+2,field:"D_O_P",code:"INVALID_PAYMENT_DATE",message:"Payment date is missing or invalid.",severity:"ERROR"}]:[])]};});
 }
 function toDate(value:unknown):Date|null{
- if(value instanceof Date&&!Number.isNaN(value.getTime()))return value;
- if(typeof value==="number"&&value>0)return new Date(Date.UTC(1899,11,30)+Math.floor(value)*86400000);
- const s=String(value??"").trim();if(!s)return null;
- const m=s.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/);
- if(m){const y=Number(m[3].length===2?"20"+m[3]:m[3]);const d=new Date(Date.UTC(y,Number(m[2])-1,Number(m[1])));return Number.isNaN(d.getTime())?null:d;}
- const d=new Date(s);return Number.isNaN(d.getTime())?null:d;
+ return parseSafeDate(value).date;
 }

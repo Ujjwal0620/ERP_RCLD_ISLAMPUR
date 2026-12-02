@@ -7,7 +7,7 @@ export function formatDate(value: string | number | Date | null | undefined, fal
   if (!value) return fallback;
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return fallback;
-  return new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" }).format(date).replace(/ /g, " ");
+  return new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" }).format(date).replace(/ /g, " ");
 }
 
 export function formatNumber(value: number | null | undefined): string {

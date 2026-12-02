@@ -1,3 +1,5 @@
+import { dateKeyToUtcNoon, excelSerialToDateKey, istDateKey } from "@/lib/ist-date";
+
 export type Gender = "M" | "F" | "OTHER" | null;
 
 export type SafeDateResult = {
@@ -57,45 +59,18 @@ export function normalizeGender(value: unknown): Gender {
   return null;
 }
 
-function twoDigitYear(year: number): number {
-  if (year >= 100) return year;
-  return year <= 30 ? 2000 + year : 1900 + year;
-}
-
 export function parseSafeDate(value: unknown): SafeDateResult {
   const raw = value == null ? "" : String(value).trim();
   if (!raw) return { date: null, invalid: false, raw };
 
   let date: Date | null = null;
   if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    date = new Date(value.getTime() + 5.5 * 60 * 60 * 1000);
+    date = dateKeyToUtcNoon(istDateKey(value));
   } else if (/^-?\d+(\.\d+)?$/.test(raw)) {
     const serial = Number(raw);
-    if (serial > 20000 && serial < 80000) date = new Date(Math.round((serial - 25569) * 86400000));
+    if (serial > 20000 && serial < 80000) date = dateKeyToUtcNoon(excelSerialToDateKey(serial));
   } else {
-    const match = raw.match(/^(\d{1,4})[\/.-](\d{1,2})[\/.-](\d{1,4})$/);
-    if (match) {
-      const first = Number(match[1]);
-      const second = Number(match[2]);
-      const third = twoDigitYear(Number(match[3]));
-      let day = first;
-      let month = second;
-      let year = third;
-      if (first > 31) {
-        year = twoDigitYear(first);
-        month = second;
-        day = third;
-      }
-      if (month >= 1 && month <= 12 && day >= 1 && day <= 31) date = new Date(Date.UTC(year, month - 1, day, 12));
-    }
-    if (!date && /^\d{4}-\d{2}-\d{2}/.test(raw)) {
-      const parsed = new Date(`${raw.slice(0, 10)}T12:00:00Z`);
-      if (!Number.isNaN(parsed.getTime())) date = parsed;
-    }
-    if (!date) {
-      const parsed = new Date(raw);
-      if (!Number.isNaN(parsed.getTime())) date = parsed;
-    }
+    date = dateKeyToUtcNoon(istDateKey(raw));
   }
 
   if (!date || Number.isNaN(date.getTime())) return { date: null, invalid: true, raw };

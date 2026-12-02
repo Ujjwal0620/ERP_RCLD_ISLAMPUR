@@ -1,3 +1,4 @@
+import { financialYearForIstDate, istDateKey } from "@/lib/ist-date";
 import { buildStudentQuality, cleanStudentName, extractNormalizedStCode, normalizeAddress, normalizeCourse, normalizeFormNo, normalizeGender, parsePhones, parseSafeDate } from "@/lib/import/canonical";
 
 export type RawStudentRow = Record<string, unknown> & { __row?: number };
@@ -158,9 +159,7 @@ export function dedupeStudentRows(rows: RawStudentRow[]): { rows: RawStudentRow[
 
 /** Indian financial year label for a payment date (April–March). */
 export function financialYearForPaymentDate(date: Date): string {
-  const year = date.getUTCFullYear();
-  const month = date.getUTCMonth() + 1;
-  return month >= 4 ? `${year}-${year + 1}` : `${year - 1}-${year}`;
+  return financialYearForIstDate(date);
 }
 
 export function normalizeFeeRow(row: RawFeeRow): NormalizedFee | null {
@@ -206,8 +205,26 @@ export function normalizeFeeRow(row: RawFeeRow): NormalizedFee | null {
       normalizedPaymentKey,
       financialYear,
       paymentDate: payment.date,
+      paymentDateKey: istDateKey(payment.date),
       amountPaid,
+      amtPaid: amountPaid,
+      totalAmount: amountPaid,
       feeBucket,
+      admissionFee: 0,
+      installmentFee: amountPaid,
+      mainFeeTotal: amountPaid,
+      otherFees: {
+        registrationFee: 0,
+        labCharge: 0,
+        lateFine: 0,
+        idCard: 0,
+        examFee: 0,
+        kits: 0,
+        certificateCorrection: 0,
+        legacyOther: 0
+      },
+      otherFeesTotal: 0,
+      lateFinePaid: 0,
       items,
       breakup: { admissionFee: 0, installment: amountPaid, registrationFee: 0, idCardFee: 0, lateFine: 0, labCharge: 0, other: 0 },
       studentNameClean,

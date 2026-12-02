@@ -3,6 +3,7 @@ import { requirePermission } from "@/lib/auth";
 import { recalculateStudentFees } from "@/lib/import/fee-aggregate";
 import { normalizeStCode, parseSafeDate } from "@/lib/import/canonical";
 import { normalizeMrNo } from "@/lib/import/canonical-rows";
+import { buildFeePaymentFields } from "@/lib/fees/fee-ledger";
 import FeePayment from "@/models/FeePayment";
 import Student from "@/models/Student";
 
@@ -24,7 +25,20 @@ export async function POST(request: Request) {
 
     const normalizedMrNo = normalizeMrNo(mrNo);
     const normalizedPaymentKey = `${stCode}|${normalizedMrNo}`;
-    const items = [{ purpose: "Installment", type: "Installment", feeBucket: "COURSE_FEE" as const, amount: amountPaid, installmentMonth: String(body.installmentMonth ?? "") }];
+    const fields = buildFeePaymentFields({
+      admissionFee: body.admissionFee,
+      installmentFee: body.installmentFee,
+      otherFees: body.otherFees,
+      amountPaid,
+      paymentDate: date.date,
+      paymentMode: body.paymentMode,
+      installmentMonth: body.installmentMonth,
+      items: body.items,
+      legacyFallback: "installment",
+    });
+    if (!fields.isBalanced) {
+      return NextResponse.json({ ok: false, error: "FEE_AMOUNT_MISMATCH" }, { status: 400 });
+    }
     const payment = await FeePayment.findOneAndUpdate(
       {
         $or: [
@@ -45,13 +59,24 @@ export async function POST(request: Request) {
           mrNo,
           normalizedMrNo,
           normalizedPaymentKey,
+          financialYear: fields.financialYear,
           paymentDate: date.date,
+          paymentDateKey: fields.paymentDateKey,
           isMappedToStudent: true,
           source: "MANUAL",
-          feeBucket: "COURSE_FEE",
-          items,
-          breakup: { admissionFee: 0, installment: amountPaid, courseFee: 0, registrationFee: 0, idCardFee: 0, lateFine: 0, labCharge: 0, other: 0 },
+          feeBucket: fields.feeBucket,
+          admissionFee: fields.admissionFee,
+          installmentFee: fields.installmentFee,
+          mainFeeTotal: fields.mainFeeTotal,
+          otherFees: fields.otherFees,
+          otherFeesTotal: fields.otherFeesTotal,
+          lateFinePaid: fields.lateFinePaid,
+          amtPaid: fields.amtPaid,
+          totalAmount: fields.totalAmount,
+          items: fields.items,
+          breakup: fields.breakup,
           installmentMonth: String(body.installmentMonth ?? ""),
+          paymentMode: fields.paymentMode,
           createdBy: actor.id
         }
       },

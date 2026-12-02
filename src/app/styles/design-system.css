@@ -1,72 +1,279 @@
 /* RCLD design-system overrides — loaded after globals.css */
 
 /* Desktop rail collapse keeps the main column aligned. */
-.erp-shell.sidebar-collapsed { grid-template-columns: 76px 1fr; }
+.erp-shell.sidebar-collapsed {
+  grid-template-columns: 76px 1fr;
+}
 
 /* Recent admissions table: never crush the financial columns. */
-.recent-admissions-table { min-width: 860px; }
-.recent-admissions-table th, .recent-admissions-table td { white-space: nowrap; }
+.recent-admissions-table {
+  min-width: 860px;
+}
+.recent-admissions-table th,
+.recent-admissions-table td {
+  white-space: nowrap;
+}
 
 /* Keep the recent admissions card at its content height instead of stretching
    to match the taller audit column beside it, and stack the lower dashboard
    sections so no vacant column is left beside the shorter card. */
-.recent-admissions-card { height: auto !important; align-self: start; }
-.dashboard-lower-grid { grid-template-columns: minmax(0, 1fr); }
+.recent-admissions-card {
+  height: auto !important;
+  align-self: start;
+}
+.dashboard-lower-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
 
 /* Dashboard day/month range insights */
-.dashboard-range-panel { align-content: start; }
-.dashboard-range-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
-.dashboard-range-controls { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; }
-.dashboard-range-controls label { display: grid; gap: 4px; font-size: 9px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #8590a2; }
-.dashboard-range-controls input { height: 34px; border: 1px solid var(--line, #e2e8f0); border-radius: 8px; padding: 0 9px; background: #fff; color: #182338; font-size: 11px; }
-.dashboard-range-controls .secondary-action { height: 34px; }
-.dashboard-range-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.range-card { display: grid; gap: 10px; padding: 14px; border: 1px solid #e2e8f0; border-radius: 12px; background: #fff; box-shadow: 0 1px 2px rgba(15, 23, 42, .04); }
-.range-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
-.range-card-head h3 { margin: 0; font: 800 13px Manrope; color: #182338; }
-.range-card-head p { margin: 3px 0 0; color: #748096; font-size: 10px; line-height: 1.5; }
-.range-scroll { max-height: 340px; overflow: auto; border: 1px solid var(--line, #e2e8f0); border-radius: 10px; background: #fff; }
-.range-group { padding: 8px; }
-.range-group + .range-group { border-top: 6px solid #f1f5f9; }
-.range-group-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 2px 8px; }
-.range-group-head b { font: 800 11px Manrope; color: #182338; }
-.range-group-head span { font-size: 9px; font-weight: 700; color: #3730a3; background: #eef2ff; border: 1px solid #c7d2fe; border-radius: 20px; padding: 2px 8px; }
-.range-table { width: 100%; border-collapse: collapse; min-width: 720px; }
-.range-table th { position: sticky; top: 0; z-index: 1; text-align: left; padding: 7px 8px; background: #fafbfc; color: #8590a2; font-size: 8px; letter-spacing: .08em; text-transform: uppercase; border-bottom: 1px solid var(--line, #e2e8f0); white-space: nowrap; }
-.range-table td { padding: 7px 8px; border-bottom: 1px solid #eef0f4; font-size: 10px; color: #536078; white-space: nowrap; vertical-align: middle; }
-.range-table tr:last-child td { border-bottom: 0; }
-.range-empty { padding: 10px 2px; color: #748096; font-size: 11px; }
+.dashboard-range-panel {
+  align-content: start;
+}
+.dashboard-range-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.dashboard-range-controls {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.dashboard-range-controls label {
+  display: grid;
+  gap: 4px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #8590a2;
+}
+.dashboard-range-controls input {
+  height: 34px;
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: 8px;
+  padding: 0 9px;
+  background: #fff;
+  color: #182338;
+  font-size: 11px;
+}
+.dashboard-range-controls .secondary-action {
+  height: 34px;
+}
+.dashboard-range-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.range-card {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+.range-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.range-card-head h3 {
+  margin: 0;
+  font: 800 13px Manrope;
+  color: #182338;
+}
+.range-card-head p {
+  margin: 3px 0 0;
+  color: #748096;
+  font-size: 10px;
+  line-height: 1.5;
+}
+.range-scroll {
+  max-height: 340px;
+  overflow: auto;
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: 10px;
+  background: #fff;
+}
+.range-group {
+  padding: 8px;
+}
+.range-group + .range-group {
+  border-top: 6px solid #f1f5f9;
+}
+.range-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 2px 8px;
+}
+.range-group-head b {
+  font: 800 11px Manrope;
+  color: #182338;
+}
+.range-group-head span {
+  font-size: 9px;
+  font-weight: 700;
+  color: #3730a3;
+  background: #eef2ff;
+  border: 1px solid #c7d2fe;
+  border-radius: 20px;
+  padding: 2px 8px;
+}
+.range-table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 720px;
+}
+.range-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  text-align: left;
+  padding: 7px 8px;
+  background: #fafbfc;
+  color: #8590a2;
+  font-size: 8px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  border-bottom: 1px solid var(--line, #e2e8f0);
+  white-space: nowrap;
+}
+.range-table td {
+  padding: 7px 8px;
+  border-bottom: 1px solid #eef0f4;
+  font-size: 10px;
+  color: #536078;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.range-table tr:last-child td {
+  border-bottom: 0;
+}
+.range-empty {
+  padding: 10px 2px;
+  color: #748096;
+  font-size: 11px;
+}
 
 /* A4 portrait fee receipt. */
-.rcld-fee-sheet { max-width: 210mm; min-height: auto; }
-.fee-entry-preview .rcld-fee-sheet { width: 100%; }
+.rcld-fee-sheet {
+  max-width: 210mm;
+  min-height: auto;
+}
+.fee-entry-preview .rcld-fee-sheet {
+  width: 100%;
+}
 
 /* Unified fee workspace */
-.fee-summary-panel, .fee-plan-editor { display: grid; }
-.fee-summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
-.fee-summary-grid > div { display: grid; gap: 4px; padding: 12px 14px; border: 1px solid var(--line, #e2e8f0); border-radius: 10px; background: #f8fafc; }
-.fee-summary-grid span { font-size: 10px; color: #64748b; text-transform: uppercase; letter-spacing: 0.06em; }
-.fee-summary-grid strong { font-size: 16px; color: #182338; }
-.fee-progress { position: relative; height: 22px; border-radius: 20px; background: #eef2f7; overflow: hidden; }
-.fee-progress > div { height: 100%; background: linear-gradient(90deg, #315be8, #1a9c74); }
-.fee-progress > span { position: absolute; inset: 0; display: grid; place-items: center; font-size: 10px; font-weight: 700; color: #0f172a; }
-.fee-summary-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 11px; color: #475569; }
-.fee-summary-meta > span:not(.status-pill) { background: #f1f5f9; border-radius: 20px; padding: 4px 10px; }
+.fee-summary-panel,
+.fee-plan-editor {
+  display: grid;
+}
+.fee-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+.fee-summary-grid > div {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: 10px;
+  background: #f8fafc;
+}
+.fee-summary-grid span {
+  font-size: 10px;
+  color: #64748b;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.fee-summary-grid strong {
+  font-size: 16px;
+  color: #182338;
+}
+.fee-progress {
+  position: relative;
+  height: 22px;
+  border-radius: 20px;
+  background: #eef2f7;
+  overflow: hidden;
+}
+.fee-progress > div {
+  height: 100%;
+  background: linear-gradient(90deg, #315be8, #1a9c74);
+}
+.fee-progress > span {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  font-weight: 700;
+  color: #0f172a;
+}
+.fee-summary-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  font-size: 11px;
+  color: #475569;
+}
+.fee-summary-meta > span:not(.status-pill) {
+  background: #f1f5f9;
+  border-radius: 20px;
+  padding: 4px 10px;
+}
 
 /* Academic catalogue */
-.course-content-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
-.course-content-meta { display: flex; flex-wrap: wrap; gap: 6px; }
-.seed-catalog { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.checkbox-row { display: flex !important; align-items: center; gap: 8px; }
-.checkbox-row input { width: auto !important; min-width: 0; }
+.course-content-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+}
+.course-content-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.seed-catalog {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.checkbox-row {
+  display: flex !important;
+  align-items: center;
+  gap: 8px;
+}
+.checkbox-row input {
+  width: auto !important;
+  min-width: 0;
+}
 
 @media (max-width: 1250px) {
-  .recent-admissions-card .panel-scroll { overflow-x: auto; }
+  .recent-admissions-card .panel-scroll {
+    overflow-x: auto;
+  }
 }
 
 @media (max-width: 900px) {
-  .erp-shell { display: block; }
-  .erp-main { grid-column: 1; }
+  .erp-shell {
+    display: block;
+  }
+  .erp-main {
+    grid-column: 1;
+  }
   .erp-sidebar {
     position: fixed;
     inset: 0 auto 0 0;
@@ -78,8 +285,13 @@
     overflow-y: auto;
     z-index: 40;
   }
-  .erp-shell.sidebar-open .erp-sidebar { transform: translateX(0); }
-  .erp-navigation { display: grid; grid-template-columns: 1fr; }
+  .erp-shell.sidebar-open .erp-sidebar {
+    transform: translateX(0);
+  }
+  .erp-navigation {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
   .sidebar-backdrop {
     display: none;
     position: fixed;
@@ -90,43 +302,108 @@
     z-index: 35;
     cursor: pointer;
   }
-  .erp-shell.sidebar-open .sidebar-backdrop { display: block; }
-  .erp-topbar { padding: 0 16px; gap: 10px; }
-  .secure-pill { display: none; }
-  .erp-content { padding: 18px 14px; }
-  .fee-entry-workspace { grid-template-columns: 1fr; }
-  .fee-entry-preview { position: static; }
-  .kpi-strip, .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .dashboard-range-cards { grid-template-columns: 1fr; }
+  .erp-shell.sidebar-open .sidebar-backdrop {
+    display: block;
+  }
+  .erp-topbar {
+    padding: 0 16px;
+    gap: 10px;
+  }
+  .secure-pill {
+    display: none;
+  }
+  .erp-content {
+    padding: 18px 14px;
+  }
+  .fee-entry-workspace {
+    grid-template-columns: 1fr;
+  }
+  .fee-entry-preview {
+    position: static;
+  }
+  .kpi-strip,
+  .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dashboard-range-cards {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 640px) {
-  .erp-topbar { height: 64px; }
-  .topbar-identity .topbar-kicker { display: none; }
-  .kpi-strip, .kpi-grid { grid-template-columns: 1fr; }
-  .dashboard-banner { padding: 18px; }
-  .dashboard-range-head { align-items: flex-start; flex-direction: column; }
-  .dashboard-range-controls { width: 100%; }
-  .dashboard-range-controls label { flex: 1 1 140px; }
-  .dashboard-range-controls input { width: 100%; }
-  .dashboard-range-controls .secondary-action { width: 100%; justify-content: center; }
-  .erp-card { padding: 14px; border-radius: 12px; }
-  .student-table th, .student-table td { padding: 8px; font-size: 10px; }
-  .fee-entry-workspace { gap: 12px; }
-  .fee-search-row { flex-direction: column; }
-  .fee-search-row button { justify-content: center; }
-  .rcld-fee-sheet { font-size: 9px; }
-  .rcld-fee-head { grid-template-columns: 40px 1fr; }
-  .rcld-fee-head-meta { grid-column: 1 / -1; border-left: 0; }
+  .erp-topbar {
+    height: 64px;
+  }
+  .topbar-identity .topbar-kicker {
+    display: none;
+  }
+  .kpi-strip,
+  .kpi-grid {
+    grid-template-columns: 1fr;
+  }
+  .dashboard-banner {
+    padding: 18px;
+  }
+  .dashboard-range-head {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .dashboard-range-controls {
+    width: 100%;
+  }
+  .dashboard-range-controls label {
+    flex: 1 1 140px;
+  }
+  .dashboard-range-controls input {
+    width: 100%;
+  }
+  .dashboard-range-controls .secondary-action {
+    width: 100%;
+    justify-content: center;
+  }
+  .erp-card {
+    padding: 14px;
+    border-radius: 12px;
+  }
+  .student-table th,
+  .student-table td {
+    padding: 8px;
+    font-size: 10px;
+  }
+  .fee-entry-workspace {
+    gap: 12px;
+  }
+  .fee-search-row {
+    flex-direction: column;
+  }
+  .fee-search-row button {
+    justify-content: center;
+  }
+  .rcld-fee-sheet {
+    font-size: 9px;
+  }
+  .rcld-fee-head {
+    grid-template-columns: 40px 1fr;
+  }
+  .rcld-fee-head-meta {
+    grid-column: 1 / -1;
+    border-left: 0;
+  }
 }
 
 @media print {
-  @page { size: A4 portrait; margin: 8mm; }
+  @page {
+    size: A4 portrait;
+    margin: 8mm;
+  }
   .rcld-fee-sheet {
     box-shadow: none !important;
     border-width: 1px !important;
     max-width: 194mm !important;
     min-height: 0 !important;
   }
-  .rcld-fee-sheet * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .rcld-fee-sheet * {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
 }

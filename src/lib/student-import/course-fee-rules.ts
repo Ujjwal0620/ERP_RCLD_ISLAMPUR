@@ -17,6 +17,9 @@ export type FeePurpose =
   | "ID Card Fee"
   | "Late Fine"
   | "Lab Charge"
+  | "Exam Fee"
+  | "Kits"
+  | "Certificate Correction"
   | "Other";
 
 export const COURSE_FEE_PURPOSES: FeePurpose[] = [
@@ -31,6 +34,9 @@ export const INSTITUTE_EXTRA_PURPOSES: FeePurpose[] = [
   "ID Card Fee",
   "Late Fine",
   "Lab Charge",
+  "Exam Fee",
+  "Kits",
+  "Certificate Correction",
   "Other",
 ];
 
@@ -61,6 +67,13 @@ const PURPOSE_BUCKET: Record<string, FeeBucket> = {
   "late fee": "INSTITUTE_EXTRA",
   "lab charge": "INSTITUTE_EXTRA",
   "lab fee": "INSTITUTE_EXTRA",
+  "exam fee": "INSTITUTE_EXTRA",
+  exam: "INSTITUTE_EXTRA",
+  kits: "INSTITUTE_EXTRA",
+  kit: "INSTITUTE_EXTRA",
+  "certificate correction": "INSTITUTE_EXTRA",
+  certificate: "INSTITUTE_EXTRA",
+  correction: "INSTITUTE_EXTRA",
   other: "INSTITUTE_EXTRA",
   others: "INSTITUTE_EXTRA",
   misc: "INSTITUTE_EXTRA",
@@ -84,6 +97,13 @@ export function canonicalPurpose(value: unknown): FeePurpose {
     "late fee": "Late Fine",
     "lab charge": "Lab Charge",
     "lab fee": "Lab Charge",
+    "exam fee": "Exam Fee",
+    exam: "Exam Fee",
+    kits: "Kits",
+    kit: "Kits",
+    "certificate correction": "Certificate Correction",
+    certificate: "Certificate Correction",
+    correction: "Certificate Correction",
     other: "Other",
     others: "Other",
     misc: "Other",

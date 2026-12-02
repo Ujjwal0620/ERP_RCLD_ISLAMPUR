@@ -15,12 +15,26 @@ export type LedgerRow = {
   amountPaid: number;
   course: string;
   source: string;
+  admissionFee?: number;
+  installmentFee?: number;
+  otherFees?: { registrationFee: number; labCharge: number; lateFine: number; idCard: number; examFee: number; kits: number; certificateCorrection: number };
+  otherFeesTotal?: number;
   breakup?: ReceiptBreakup;
   installmentMonth?: string;
   paymentMode?: string;
   referenceNumber?: string;
   note?: string;
 };
+
+const OTHERS_HEAD_LABELS: Array<[string, keyof NonNullable<LedgerRow["otherFees"]>]> = [
+  ["REG FEE", "registrationFee"],
+  ["LAB CHARGE", "labCharge"],
+  ["LATE FINE", "lateFine"],
+  ["EXAM FEE", "examFee"],
+  ["ID CARD", "idCard"],
+  ["KITS", "kits"],
+  ["CERTIFICATE CR", "certificateCorrection"],
+];
 
 export default function FeeLedgerClient({ stCode, payments, studentName = "", totalFees = 0, dueAmount = 0 }: { stCode: string; payments: LedgerRow[]; studentName?: string; totalFees?: number; dueAmount?: number }) {
   const router = useRouter();
@@ -68,17 +82,21 @@ export default function FeeLedgerClient({ stCode, payments, studentName = "", to
     {rows.length === 0 ? (
       <div className="notice-panel"><b>No fee payments mapped</b><p>No receipts found for registration number {stCode}.</p><button type="button" className="primary-action" onClick={() => setShowAdd(true)}>Add First Fee Payment</button></div>
     ) : (
-      <div className="student-table-wrap"><table className="student-table"><thead><tr><th>#</th><th>MR No</th><th>D_O_P</th><th>Amount</th><th>Course</th><th>Source</th><th>Actions</th></tr></thead><tbody>
+      <div className="student-table-wrap"><table className="student-table"><thead><tr><th>#</th><th>MR No</th><th>D_O_P</th><th>Admission</th><th>Installment</th><th>Others</th><th>Total</th><th>Mode</th><th>Course</th><th>Source</th><th>Actions</th></tr></thead><tbody>
         {rows.map((row, index) => <tr key={row.id || `${row.mrNo}-${index}`}>
           <td className="tabular-nums">{index + 1}</td>
           <td className="tabular-nums">{editing === row.id ? <input value={row.mrNo} onChange={(event) => setRows((current) => current.map((item) => item.id === row.id ? { ...item, mrNo: event.target.value } : item))} /> : row.mrNo || "—"}</td>
           <td className="tabular-nums">{editing === row.id ? <input type="date" value={String(row.paymentDate).slice(0, 10)} onChange={(event) => setRows((current) => current.map((item) => item.id === row.id ? { ...item, paymentDate: event.target.value } : item))} /> : formatDate(row.paymentDate)}</td>
+          <td className="tabular-nums">{formatINR(row.breakup?.admissionFee ?? row.admissionFee ?? 0)}</td>
+          <td className="tabular-nums">{formatINR(row.breakup?.installment ?? row.installmentFee ?? 0)}</td>
+          <td className="tabular-nums" title={row.otherFees ? OTHERS_HEAD_LABELS.map(([label, key]) => `${label}: ${row.otherFees?.[key] ?? 0}`).join(" · ") : undefined}>{formatINR(row.breakup ? (row.breakup.registrationFee ?? 0) + (row.breakup.labCharge ?? 0) + (row.breakup.lateFine ?? 0) + (row.breakup.idCardFee ?? 0) + (row.breakup.examFee ?? 0) + (row.breakup.kits ?? 0) + (row.breakup.certificateCorrection ?? 0) + (row.breakup.other ?? 0) : row.otherFeesTotal ?? 0)}</td>
           <td className="tabular-nums">{editing === row.id ? <input type="number" value={row.amountPaid} onChange={(event) => setRows((current) => current.map((item) => item.id === row.id ? { ...item, amountPaid: Number(event.target.value) } : item))} /> : formatINR(row.amountPaid)}</td>
+          <td><span className="status-pill">{row.paymentMode || "—"}</span></td>
           <td>{row.course || "—"}</td>
           <td><span className="status-pill">{row.source}</span></td>
           <td><div className="id-row-action">{editing === row.id ? <><button type="button" className="table-link" onClick={() => void saveEdit(row)}>Save</button><button type="button" className="table-link" onClick={() => setEditing(null)}>Cancel</button></> : <><button type="button" className="table-link" onClick={() => setReceipt(row)}>Print Receipt</button><button type="button" className="table-link" onClick={() => setEditing(row.id)}>Edit</button><button type="button" className="table-link" onClick={() => void remove(row.id)}>Delete</button></>}</div></td>
         </tr>)}
-      </tbody><tfoot><tr><th colSpan={3}>Grand total paid</th><th className="tabular-nums">{formatINR(total)}</th><th colSpan={3}>{rows.length} receipt{rows.length === 1 ? "" : "s"}</th></tr></tfoot></table></div>
+      </tbody><tfoot><tr><th colSpan={6}>Grand total paid</th><th className="tabular-nums">{formatINR(total)}</th><th colSpan={4}>{rows.length} receipt{rows.length === 1 ? "" : "s"}</th></tr></tfoot></table></div>
     )}
 
     {showAdd && <div className="id-modal-backdrop"><div className="id-modal"><div className="erp-card-head"><h3>Add fee payment</h3><button type="button" className="id-modal-close" onClick={() => setShowAdd(false)}>×</button></div>

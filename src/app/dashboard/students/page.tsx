@@ -8,6 +8,7 @@ import {
   toIdCardStudents,
 } from "@/lib/id-card-data";
 import { formatDate, formatINR, formatNumber } from "@/lib/format";
+import { endOfIstDayExclusive, startOfIstDay } from "@/lib/ist-date";
 import { normalizeStCode } from "@/lib/import/canonical";
 import IdCardModalButton from "@/components/id-card/IdCardModalButton";
 import RegistrationPrintButton from "@/components/students/RegistrationPrintButton";
@@ -181,11 +182,19 @@ export default async function StudentsPage({
     });
   if (from || to) {
     const range: Record<string, Date> = {};
-    if (from) range.$gte = new Date(`${from}T00:00:00.000Z`);
-    if (to) range.$lte = new Date(`${to}T23:59:59.999Z`);
-    clauses.push({
-      $or: [{ admissionDate: range }, { dateOfAdmission: range }],
-    });
+    if (from) {
+      const start = startOfIstDay(from);
+      if (start) range.$gte = start;
+    }
+    if (to) {
+      const end = endOfIstDayExclusive(to);
+      if (end) range.$lt = end;
+    }
+    if (Object.keys(range).length) {
+      clauses.push({
+        $or: [{ admissionDate: range }, { dateOfAdmission: range }],
+      });
+    }
   }
   const downloadClause = studentDownloadedFilter(downloaded);
   if (Object.keys(downloadClause).length) clauses.push(downloadClause);

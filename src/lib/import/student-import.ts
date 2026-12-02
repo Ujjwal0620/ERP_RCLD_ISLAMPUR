@@ -2,6 +2,7 @@
  * Pure legacy workbook normalization and preview validation.
  * Parsing and committing are deliberately separate; raw values are retained.
  */
+import { istDateKey } from "@/lib/ist-date";
 import { extractNormalizedStCode } from "@/lib/import/canonical";
 
 export type LegacyStudentRow = {
@@ -29,22 +30,7 @@ export function cleanLegacyName(value: unknown, registrationCode?: unknown): str
 }
 function normalizeForm(value: unknown): string { return text(value).replace(/\s+/g, "").toUpperCase(); }
 function excelDate(value: unknown): string {
-  if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString().slice(0, 10);
-  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
-    return new Date(Date.UTC(1899, 11, 30) + Math.floor(value) * 86400000).toISOString().slice(0, 10);
-  }
-  const raw = text(value);
-  if (!raw) return "";
-  const dmy = raw.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/);
-  if (dmy) {
-    const year = Number(dmy[3].length === 2 ? "20" + dmy[3] : dmy[3]);
-    const month = Number(dmy[2]) - 1;
-    const day = Number(dmy[1]);
-    const date = new Date(Date.UTC(year, month, day));
-    return date.getUTCFullYear() === year && date.getUTCMonth() === month && date.getUTCDate() === day ? date.toISOString().slice(0, 10) : "";
-  }
-  const parsed = new Date(raw);
-  return Number.isNaN(parsed.getTime()) ? "" : parsed.toISOString().slice(0, 10);
+  return istDateKey(value);
 }
 function normalizeGender(value: unknown): "M" | "F" | "UNSPECIFIED" {
   const normalized = text(value).toLowerCase();
@@ -131,7 +117,7 @@ export function previewLegacyStudents(rows: LegacyStudentRow[]): StudentPreviewR
     if (!registrationCode) issues.push({ row: index + 2, field: "St_Code", code: "MISSING_REGISTRATION_CODE", message: "Registration code is blank.", severity: "WARNING" });
     if (!cleanLegacyName(raw.St_Name, raw.St_Code)) issues.push({ row: index + 2, field: "St_Name", code: "MISSING_NAME", message: "Student name is blank.", severity: "ERROR" });
     if (raw.D_O_B !== undefined && text(raw.D_O_B) && !dateOfBirth) issues.push({ row: index + 2, field: "D_O_B", code: "INVALID_DOB", message: "Date of birth could not be interpreted.", severity: "ERROR" });
-    if (dateOfBirth && (dateOfBirth < "1900-01-01" || dateOfBirth > new Date().toISOString().slice(0, 10))) issues.push({ row: index + 2, field: "D_O_B", code: "DOB_OUT_OF_RANGE", message: "Date of birth is outside the permitted range.", severity: "ERROR" });
+    if (dateOfBirth && (dateOfBirth < "1900-01-01" || dateOfBirth > istDateKey(new Date()))) issues.push({ row: index + 2, field: "D_O_B", code: "DOB_OUT_OF_RANGE", message: "Date of birth is outside the permitted range.", severity: "ERROR" });
     if (dateOfBirth && admissionDate && dateOfBirth > admissionDate) issues.push({ row: index + 2, field: "D_O_B", code: "DOB_AFTER_ADMISSION", message: "Date of birth is later than admission date.", severity: "ERROR" });
     if (phones.invalid.length) issues.push({ row: index + 2, field: "Ph_no", code: "INVALID_PHONE", message: "Unrecognized phone values: " + phones.invalid.join(", ") + ".", severity: "WARNING" });
     return {

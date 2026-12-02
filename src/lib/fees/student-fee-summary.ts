@@ -1,6 +1,14 @@
+import { istDateKey } from "@/lib/ist-date";
 import {
-  canonicalPurpose,
-  resolveFeeBucket,
+  OTHER_FEE_HEADS,
+  emptyOtherFees,
+  normalizeFeePayment,
+  sumOtherFees,
+  type FeePaymentLike,
+  type OtherFeeKey,
+  type OtherFees,
+} from "@/lib/fees/fee-ledger";
+import {
   resolveCourseFee,
   type FeeBucket,
   type FeePurpose,
@@ -23,9 +31,18 @@ export type PaymentRecordInput = {
   receiptNo?: unknown;
   normalizedMrNo?: unknown;
   paymentDate?: unknown;
+  paymentDateKey?: unknown;
   paidAt?: unknown;
   amountPaid?: unknown;
   amount?: unknown;
+  amtPaid?: unknown;
+  totalAmount?: unknown;
+  admissionFee?: unknown;
+  installmentFee?: unknown;
+  mainFeeTotal?: unknown;
+  otherFees?: unknown;
+  otherFeesTotal?: unknown;
+  lateFinePaid?: unknown;
   course?: unknown;
   source?: unknown;
   items?: FeeItemInput[];
@@ -55,6 +72,12 @@ export type UnifiedReceipt = {
   course: string;
   source: "MANUAL" | "IMPORT";
   items: NormalizedFeeItem[];
+  admissionFeePaid: number;
+  installmentFeePaid: number;
+  mainFeePaid: number;
+  otherFees: OtherFees;
+  otherFeesTotal: number;
+  lateFinePaid: number;
   courseFeePaid: number;
   instituteExtraPaid: number;
   bucket: FeeBucket | "MIXED";
@@ -72,10 +95,20 @@ export type StudentFeeSummary = {
   coursePaid: number;
   due: number;
   feeStatus: "Paid" | "Partial" | "Not Paid";
+  admissionFeePaid: number;
+  installmentFeePaid: number;
+  mainFeePaid: number;
+  otherFees: OtherFees;
+  otherFeesTotal: number;
+  otherFeesDue: number;
   registrationCharges: number;
   idCardCharges: number;
   lateFine: number;
+  lateFinePaid: number;
   labCharges: number;
+  examCharges: number;
+  kitsCharges: number;
+  certificateCorrectionCharges: number;
   otherCharges: number;
   totalInstituteExtras: number;
   totalCollected: number;
@@ -124,7 +157,7 @@ export function receiptDedupKey(record: PaymentRecordInput): string {
     normalizeReceiptNo(record.mrNo) ||
     normalizeReceiptNo(record.receiptNo);
   if (mrNo) return `${stCode}|${mrNo}`;
-  const date = record.paymentDate ? new Date(String(record.paymentDate)).toISOString().slice(0, 10) : "";
+  const date = istDateKey(record.paymentDate);
   return `${stCode}|${date}|${Math.round(Number(record.amountPaid ?? record.amount ?? 0) * 100)}`;
 }
 
@@ -133,88 +166,19 @@ const number = (value: unknown): number => {
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
-function fromBreakup(breakup: Record<string, unknown> | null | undefined): NormalizedFeeItem[] {
-  if (!breakup) return [];
-  const items: NormalizedFeeItem[] = [];
-  const push = (purpose: string, amount: number) => {
-    if (amount > 0) {
-      items.push({
-        purpose: canonicalPurpose(purpose),
-        type: purpose,
-        feeBucket: resolveFeeBucket(purpose),
-        amount,
-        installmentMonth: "",
-      });
-    }
-  };
-  push("Admission Fee", number(breakup.admissionFee));
-  push("Installment", number(breakup.installment));
-  push("Course Fee", number(breakup.courseFee));
-  push("Registration Fee", number(breakup.registrationFee));
-  push("ID Card Fee", number(breakup.idCardFee));
-  push("Lab Charge", number(breakup.labCharge));
-  push("Late Fine", number(breakup.lateFine));
-  push("Other", number(breakup.other));
-  return items;
-}
-
-function normalizeItems(record: PaymentRecordInput, isImport: boolean): NormalizedFeeItem[] {
-  if (Array.isArray(record.items) && record.items.length) {
-    const items = record.items
-      .map((item) => {
-        const amount = number(item.amount);
-        if (amount <= 0) return null;
-        const purpose = canonicalPurpose(item.purpose ?? item.type);
-        return {
-          purpose,
-          type: String(item.type ?? item.purpose ?? purpose),
-          feeBucket: resolveFeeBucket(item.feeBucket ?? purpose),
-          amount,
-          installmentMonth: String(item.installmentMonth ?? ""),
-        } satisfies NormalizedFeeItem;
-      })
-      .filter((item): item is NormalizedFeeItem => Boolean(item));
-    if (items.length) return items;
-  }
-
-  const fromBreakupItems = fromBreakup(record.breakup);
-  if (fromBreakupItems.length) return fromBreakupItems;
-
-  const amount = number(record.amountPaid ?? record.amount);
-  if (amount <= 0) return [];
-
-  // Legacy imported fee rows with no breakup default to a course-fee
-  // installment. Manual rows with no breakdown default to Other.
-  if (isImport) {
-    return [
-      {
-        purpose: "Installment",
-        type: "Installment",
-        feeBucket: "COURSE_FEE",
-        amount,
-        installmentMonth: String(record.installmentMonth ?? ""),
-      },
-    ];
-  }
-  return [
-    {
-      purpose: "Other",
-      type: "Other",
-      feeBucket: "INSTITUTE_EXTRA",
-      amount,
-      installmentMonth: String(record.installmentMonth ?? ""),
-    },
-  ];
-}
-
 function toReceipt(record: PaymentRecordInput, isImport: boolean): UnifiedReceipt {
-  const items = normalizeItems(record, isImport);
-  const courseFeePaid = items
-    .filter((item) => item.feeBucket === "COURSE_FEE")
+  const ledger = normalizeFeePayment(record as FeePaymentLike, {
+    legacyFallback: isImport ? "installment" : "other",
+  });
+  const items = ledger.items;
+  const admissionFeePaid = items
+    .filter((item) => item.purpose === "Admission Fee")
     .reduce((sum, item) => sum + item.amount, 0);
-  const instituteExtraPaid = items
-    .filter((item) => item.feeBucket === "INSTITUTE_EXTRA")
+  const installmentFeePaid = items
+    .filter((item) => item.purpose === "Installment")
     .reduce((sum, item) => sum + item.amount, 0);
+  const courseFeePaid = ledger.mainFeeTotal;
+  const instituteExtraPaid = ledger.otherFeesTotal;
   const bucket: FeeBucket | "MIXED" =
     courseFeePaid > 0 && instituteExtraPaid > 0
       ? "MIXED"
@@ -231,15 +195,21 @@ function toReceipt(record: PaymentRecordInput, isImport: boolean): UnifiedReceip
     normalizedMrNo: normalizeReceiptNo(record.normalizedMrNo) || normalizeReceiptNo(mrNo),
     paymentDate:
       paymentDate && !Number.isNaN(paymentDate.getTime()) ? paymentDate.toISOString() : null,
-    amount: courseFeePaid + instituteExtraPaid,
+    amount: ledger.amountPaid || courseFeePaid + instituteExtraPaid,
     course: String(record.course ?? ""),
     source: isImport ? "IMPORT" : "MANUAL",
     items,
+    admissionFeePaid,
+    installmentFeePaid,
+    mainFeePaid: courseFeePaid,
+    otherFees: ledger.otherFees,
+    otherFeesTotal: instituteExtraPaid,
+    lateFinePaid: ledger.lateFinePaid,
     courseFeePaid,
     instituteExtraPaid,
     bucket,
     installmentMonth: String(record.installmentMonth ?? ""),
-    paymentMode: String(record.paymentMethod ?? record.paymentMode ?? "Cash"),
+    paymentMode: ledger.paymentModeRaw || ledger.paymentMode,
     referenceNumber: String(record.referenceNumber ?? ""),
     note: String(record.note ?? ""),
     duplicateCount: 1,
@@ -323,24 +293,27 @@ export function buildStudentFeeSummary(input: BuildSummaryInput): StudentFeeSumm
     return db - da;
   });
 
-  const sumBucket = (purpose: FeePurpose) =>
-    receipts.reduce(
-      (sum, receipt) =>
-        sum +
-        receipt.items
-          .filter((item) => item.purpose === purpose)
-          .reduce((inner, item) => inner + item.amount, 0),
-      0,
-    );
+  const admissionFeePaid = receipts.reduce((sum, receipt) => sum + receipt.admissionFeePaid, 0);
+  const installmentFeePaid = receipts.reduce((sum, receipt) => sum + receipt.installmentFeePaid, 0);
+  const coursePaid = receipts.reduce((sum, receipt) => sum + receipt.mainFeePaid, 0);
+  const otherFees = receipts.reduce<OtherFees>((sum, receipt) => {
+    for (const head of OTHER_FEE_HEADS) {
+      const key = head.key as OtherFeeKey;
+      sum[key] += receipt.otherFees[key];
+    }
+    sum.legacyOther += receipt.otherFees.legacyOther;
+    return sum;
+  }, emptyOtherFees());
 
-  const coursePaid = receipts.reduce((sum, receipt) => sum + receipt.courseFeePaid, 0);
-  const registrationCharges = sumBucket("Registration Fee");
-  const idCardCharges = sumBucket("ID Card Fee");
-  const lateFine = sumBucket("Late Fine");
-  const labCharges = sumBucket("Lab Charge");
-  const otherCharges = sumBucket("Other");
-  const totalInstituteExtras =
-    registrationCharges + idCardCharges + lateFine + labCharges + otherCharges;
+  const registrationCharges = otherFees.registrationFee;
+  const idCardCharges = otherFees.idCard;
+  const lateFine = otherFees.lateFine;
+  const labCharges = otherFees.labCharge;
+  const examCharges = otherFees.examFee;
+  const kitsCharges = otherFees.kits;
+  const certificateCorrectionCharges = otherFees.certificateCorrection;
+  const otherCharges = otherFees.legacyOther;
+  const totalInstituteExtras = sumOtherFees(otherFees);
 
   const payable = Math.max(0, courseFeeTotal - discount);
   const due = Math.max(0, payable - coursePaid);
@@ -362,10 +335,20 @@ export function buildStudentFeeSummary(input: BuildSummaryInput): StudentFeeSumm
     coursePaid,
     due,
     feeStatus,
+    admissionFeePaid,
+    installmentFeePaid,
+    mainFeePaid: coursePaid,
+    otherFees,
+    otherFeesTotal: totalInstituteExtras,
+    otherFeesDue: 0,
     registrationCharges,
     idCardCharges,
     lateFine,
+    lateFinePaid: lateFine,
     labCharges,
+    examCharges,
+    kitsCharges,
+    certificateCorrectionCharges,
     otherCharges,
     totalInstituteExtras,
     totalCollected: coursePaid + totalInstituteExtras,

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import ExcelJS from "exceljs";
 import { requirePermission } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
+import { istDateKey } from "@/lib/ist-date";
 import FeePayment from "@/models/FeePayment";
 import ImportConflict from "@/models/ImportConflict";
 import Student from "@/models/Student";
@@ -21,9 +22,7 @@ function text(value: unknown): string {
 }
 
 function date(value: unknown): string {
-  if (!value) return "";
-  const parsed = value instanceof Date ? value : new Date(String(value));
-  return Number.isNaN(parsed.getTime()) ? "" : parsed.toISOString().slice(0, 10);
+  return istDateKey(value);
 }
 
 function styleSheet(sheet: ExcelJS.Worksheet, spec: SheetSpec) {

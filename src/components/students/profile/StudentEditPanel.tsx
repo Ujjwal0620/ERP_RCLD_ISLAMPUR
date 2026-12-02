@@ -14,6 +14,7 @@ import StudentQualificationFields from "./edit-fields/StudentQualificationFields
 import StudentEnclosureFields from "./edit-fields/StudentEnclosureFields";
 import StudentFooterFields from "./edit-fields/StudentFooterFields";
 import StudentPhotoUploader from "@/components/students/StudentPhotoUploader";
+import { istDateKey } from "@/lib/ist-date";
 
 type Props = {
   studentId: string;
@@ -23,7 +24,7 @@ type Props = {
   photoVersion?: number;
 };
 
-const isoDate = (value: unknown) => value ? new Date(String(value)).toISOString().slice(0, 10) : "";
+const isoDate = (value: unknown) => istDateKey(value);
 
 export default function StudentEditPanel({ studentId, student, enrollment = null, photoUrl = "", photoVersion = 0 }: Props) {
   const router = useRouter();

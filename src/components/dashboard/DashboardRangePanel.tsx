@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { formatDate, formatINR, formatNumber } from "@/lib/format";
+import { istDateKey } from "@/lib/ist-date";
 
 export type RangeAdmissionDetail = {
   id: string;
@@ -50,8 +51,7 @@ type Group<T> = {
 };
 
 function isoDate(value: string | null): string {
-  if (!value) return "";
-  return value.slice(0, 10);
+  return istDateKey(value);
 }
 
 function dayLabel(value: string): string {

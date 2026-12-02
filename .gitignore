@@ -20,6 +20,9 @@ pnpm-debug.log*
 # Local student data
 public/rcld_islampur.students.json
 
+# Local repair backups
+backups/
+
 # OS files
 .DS_Store
 Thumbs.db

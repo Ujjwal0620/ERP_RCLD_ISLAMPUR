@@ -13,9 +13,10 @@ import { text, type FormValues, type SetField } from "@/components/students/prof
 import RCLDLogo from "@/components/RCLDLogo";
 import { printStudentForm } from "@/features/students/print/printStudentForm";
 import { toPrintableStudent } from "@/features/students/print/studentForPrint";
+import { istDateKey } from "@/lib/ist-date";
 import { uploadStudentPhoto } from "@/lib/student-upload";
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => istDateKey(new Date());
 const blankQualification = { examCourse: "", collegeInstitute: "", boardUniversity: "", year: "", percentage: "" };
 
 const initialForm: FormValues = {

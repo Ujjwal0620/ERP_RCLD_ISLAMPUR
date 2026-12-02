@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { requirePermission } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
 import { buildStudentFeeSummary, normalizeFeeStCode, normalizeReceiptNo } from "@/lib/fees/student-fee-summary";
+import { buildFeePaymentFields } from "@/lib/fees/fee-ledger";
 import { recalculateStudentFees } from "@/lib/import/fee-aggregate";
 import { parseSafeDate } from "@/lib/import/canonical";
 import {
@@ -203,6 +204,21 @@ export async function POST(request: Request, { params }: Params) {
     }
 
     const items = normalizeItems(body.items);
+    const hasStructuredInput =
+      body.admissionFee !== undefined ||
+      body.installmentFee !== undefined ||
+      body.otherFees !== undefined;
+    if (!items.length && hasStructuredInput) {
+      const structured = buildFeePaymentFields({
+        admissionFee: body.admissionFee,
+        installmentFee: body.installmentFee,
+        otherFees: body.otherFees,
+        paymentDate: body.paymentDate,
+        paymentMode: body.paymentMode,
+        installmentMonth: body.installmentMonth,
+      });
+      items.push(...normalizeItems(structured.items));
+    }
     const bodyAmount = Number(body.amount ?? 0);
     const totalAmount = items.length
       ? items.reduce((sum, item) => sum + item.amount, 0)
@@ -263,6 +279,22 @@ export async function POST(request: Request, { params }: Params) {
     await plan.save();
 
     const normalizedPaymentKey = `${stCode}|${normalizedMrNo}`;
+    const ledgerFields = buildFeePaymentFields({
+      admissionFee: body.admissionFee,
+      installmentFee: body.installmentFee,
+      otherFees: body.otherFees,
+      amountPaid: totalAmount,
+      paymentDate: date.date,
+      paymentMode: body.paymentMode ?? body.paymentMethod,
+      installmentMonth: body.installmentMonth,
+      items,
+      legacyFallback: "other",
+    });
+    const lateFineMonthsPaid = Array.isArray(body.lateFineMonthsPaid)
+      ? (body.lateFineMonthsPaid as unknown[])
+          .map((month) => String(month))
+          .filter((month) => /^\d{4}-\d{2}$/.test(month))
+      : [];
     const paymentSet = {
       stCode,
       normalizedStCode: stCode,
@@ -278,6 +310,17 @@ export async function POST(request: Request, { params }: Params) {
       isMappedToStudent: true,
       source: "MANUAL",
       feeBucket: bucket,
+      admissionFee: ledgerFields.admissionFee,
+      installmentFee: ledgerFields.installmentFee,
+      mainFeeTotal: ledgerFields.mainFeeTotal,
+      otherFees: ledgerFields.otherFees,
+      otherFeesTotal: ledgerFields.otherFeesTotal,
+      lateFinePaid: ledgerFields.lateFinePaid,
+      lateFineMonthsPaid,
+      amtPaid: totalAmount,
+      totalAmount,
+      financialYear: ledgerFields.financialYear,
+      paymentDateKey: ledgerFields.paymentDateKey,
       items,
       breakup,
       installmentMonth: String(body.installmentMonth ?? ""),

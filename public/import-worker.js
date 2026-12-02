@@ -46,7 +46,7 @@ function mapRows(rows, headers) {
 self.onmessage = (event) => {
   try {
     const buffer = event.data.buffer;
-    const workbook = self.XLSX.read(new Uint8Array(buffer), { type: "array", cellDates: true });
+    const workbook = self.XLSX.read(new Uint8Array(buffer), { type: "array", cellDates: false });
     let studentSheet = null;
     let feeSheet = null;
     let studentRows = [];

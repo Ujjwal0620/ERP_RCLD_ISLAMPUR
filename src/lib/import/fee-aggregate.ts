@@ -50,10 +50,10 @@ export async function recalculateStudentFees(studentId: unknown): Promise<void> 
   const [imported, plan, masterTotal] = await Promise.all([
     stCode
       ? FeePayment.find({ $or: [{ normalizedStCode: stCode }, { stCode: stCode }, { studentId: student._id }] })
-          .select("stCode normalizedStCode mrNo normalizedMrNo paymentDate amountPaid course source items breakup installmentMonth paymentMode paymentMethod referenceNumber note")
+          .select("stCode normalizedStCode mrNo normalizedMrNo financialYear paymentDate paymentDateKey amountPaid amtPaid totalAmount admissionFee installmentFee mainFeeTotal otherFees otherFeesTotal lateFinePaid course source items breakup installmentMonth paymentMode paymentMethod referenceNumber note")
           .lean()
       : FeePayment.find({ studentId: student._id })
-          .select("stCode normalizedStCode mrNo normalizedMrNo paymentDate amountPaid course source items breakup installmentMonth paymentMode paymentMethod referenceNumber note")
+          .select("stCode normalizedStCode mrNo normalizedMrNo financialYear paymentDate paymentDateKey amountPaid amtPaid totalAmount admissionFee installmentFee mainFeeTotal otherFees otherFeesTotal lateFinePaid course source items breakup installmentMonth paymentMode paymentMethod referenceNumber note")
           .lean(),
     stCode ? StudentFee.findOne({ stCode }).lean() : StudentFee.findOne({ studentId: student._id }).lean(),
     masterFeeForCourse(course)
@@ -96,6 +96,15 @@ export async function recalculateStudentFees(studentId: unknown): Promise<void> 
           totalFeesPaid: summary.totalCollected,
           totalPaid: summary.totalCollected,
           dueAmount: summary.due,
+          mainFeeTotal: courseFeeTotal,
+          mainFeePaid: summary.mainFeePaid,
+          mainFeeDue: summary.due,
+          otherFeesTotal: summary.otherFeesTotal,
+          otherFeesPaid: summary.otherFeesTotal,
+          otherFeesDue: summary.otherFeesDue,
+          lateFinePaid: summary.lateFinePaid,
+          lateFineDue: 0,
+          feeBreakdown: summary.otherFees,
           feePaymentsCount: summary.receipts.length,
           lastPaymentDate: lastRow,
           hasFeesMapped: summary.receipts.length > 0,
@@ -129,6 +138,8 @@ export async function recalculateStudentFeesByStCode(stCode: unknown): Promise<v
 type BulkGroup = {
   _id: unknown;
   coursePaid: number;
+  otherPaid: number;
+  lateFinePaid: number;
   totalPaid: number;
   count: number;
   last: Date | null;
@@ -150,56 +161,77 @@ export async function bulkRecalculateStudentFees(stCodes?: string[]): Promise<nu
       $project: {
         studentId: 1,
         paymentDate: 1,
-        totalPaid: "$amountPaid",
+        totalPaid: { $ifNull: ["$amountPaid", 0] },
         coursePaid: {
           $cond: [
-            { $gt: [{ $size: { $ifNull: ["$items", []] } }, 0] },
-            {
-              $sum: {
-                $map: {
-                  input: "$items",
-                  as: "item",
-                  in: { $cond: [{ $eq: ["$$item.feeBucket", "COURSE_FEE"] }, "$$item.amount", 0] }
-                }
-              }
-            },
+            { $ne: [{ $ifNull: ["$mainFeeTotal", null] }, null] },
+            "$mainFeeTotal",
             {
               $cond: [
+                { $gt: [{ $size: { $ifNull: ["$items", []] } }, 0] },
                 {
-                  $gt: [
+                  $sum: {
+                    $map: {
+                      input: "$items",
+                      as: "item",
+                      in: { $cond: [{ $eq: ["$$item.feeBucket", "COURSE_FEE"] }, "$$item.amount", 0] }
+                    }
+                  }
+                },
+                {
+                  $cond: [
+                    {
+                      $gt: [
+                        {
+                          $add: [
+                            { $ifNull: ["$breakup.admissionFee", 0] },
+                            { $ifNull: ["$breakup.installment", 0] },
+                            { $ifNull: ["$breakup.courseFee", 0] },
+                            { $ifNull: ["$breakup.registrationFee", 0] },
+                            { $ifNull: ["$breakup.idCardFee", 0] },
+                            { $ifNull: ["$breakup.labCharge", 0] },
+                            { $ifNull: ["$breakup.lateFine", 0] },
+                            { $ifNull: ["$breakup.other", 0] }
+                          ]
+                        },
+                        0
+                      ]
+                    },
                     {
                       $add: [
                         { $ifNull: ["$breakup.admissionFee", 0] },
                         { $ifNull: ["$breakup.installment", 0] },
-                        { $ifNull: ["$breakup.courseFee", 0] },
-                        { $ifNull: ["$breakup.registrationFee", 0] },
-                        { $ifNull: ["$breakup.idCardFee", 0] },
-                        { $ifNull: ["$breakup.labCharge", 0] },
-                        { $ifNull: ["$breakup.lateFine", 0] },
-                        { $ifNull: ["$breakup.other", 0] }
+                        { $ifNull: ["$breakup.courseFee", 0] }
                       ]
                     },
-                    0
+                    "$amountPaid"
                   ]
-                },
-                {
-                  $add: [
-                    { $ifNull: ["$breakup.admissionFee", 0] },
-                    { $ifNull: ["$breakup.installment", 0] },
-                    { $ifNull: ["$breakup.courseFee", 0] }
-                  ]
-                },
-                "$amountPaid"
+                }
               ]
             }
           ]
+        },
+        lateFinePaid: {
+          $ifNull: ["$otherFees.lateFine", { $ifNull: ["$breakup.lateFine", 0] }]
         }
+      }
+    },
+    {
+      $project: {
+        studentId: 1,
+        paymentDate: 1,
+        totalPaid: 1,
+        coursePaid: 1,
+        lateFinePaid: 1,
+        otherPaid: { $subtract: ["$totalPaid", "$coursePaid"] }
       }
     },
     {
       $group: {
         _id: "$studentId",
         coursePaid: { $sum: "$coursePaid" },
+        otherPaid: { $sum: "$otherPaid" },
+        lateFinePaid: { $sum: "$lateFinePaid" },
         totalPaid: { $sum: "$totalPaid" },
         count: { $sum: 1 },
         last: { $max: "$paymentDate" }
@@ -222,6 +254,8 @@ export async function bulkRecalculateStudentFees(stCodes?: string[]): Promise<nu
     const group = groupMap.get(String(student._id));
     const coursePaid = Number(group?.coursePaid ?? 0);
     const totalPaid = Number(group?.totalPaid ?? 0);
+    const otherPaid = Math.max(0, Number(group?.otherPaid ?? totalPaid - coursePaid));
+    const lateFinePaid = Number(group?.lateFinePaid ?? 0);
     const count = Number(group?.count ?? 0);
     const totalFee = toNumber(student.totalFee) || toNumber(student.fee);
     const due = Math.max(0, totalFee - coursePaid);
@@ -241,6 +275,14 @@ export async function bulkRecalculateStudentFees(stCodes?: string[]): Promise<nu
             totalFeesPaid: totalPaid,
             totalPaid,
             dueAmount: due,
+            mainFeeTotal: totalFee,
+            mainFeePaid: coursePaid,
+            mainFeeDue: due,
+            otherFeesTotal: otherPaid,
+            otherFeesPaid: otherPaid,
+            otherFeesDue: 0,
+            lateFinePaid,
+            lateFineDue: 0,
             feePaymentsCount: count,
             lastPaymentDate: group?.last ?? null,
             hasFeesMapped: count > 0,

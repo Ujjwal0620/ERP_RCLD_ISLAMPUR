@@ -3,6 +3,7 @@ import { requirePermission } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
 import { ensureCanonicalIndexes } from "@/lib/ensure-indexes";
 import { formatINR, formatNumber } from "@/lib/format";
+import { endOfIstDayExclusive, endOfIstMonthExclusive, endOfIstYearExclusive, startOfIstDay, startOfIstMonth, startOfIstYear } from "@/lib/ist-date";
 import DashboardAuditClient, {
   type ConflictRow,
   type OrphanRow,
@@ -83,20 +84,16 @@ export default async function DashboardPage({
     const base = /^\d{4}-\d{2}-\d{2}$/.test(selectedDate)
       ? selectedDate
       : istDate;
-    rangeStart = new Date(`${base}T00:00:00.000Z`);
-    rangeEnd = new Date(rangeStart.getTime() + 86400000);
+    rangeStart = startOfIstDay(base) ?? new Date();
+    rangeEnd = endOfIstDayExclusive(base) ?? new Date(rangeStart.getTime() + 86400000);
   } else if (period === "month") {
-    const [year, month] = (
-      /^\d{4}-\d{2}$/.test(selectedDate) ? selectedDate : istMonth
-    )
-      .split("-")
-      .map(Number);
-    rangeStart = new Date(Date.UTC(year, month - 1, 1));
-    rangeEnd = new Date(Date.UTC(year, month, 1));
+    const base = /^\d{4}-\d{2}$/.test(selectedDate) ? selectedDate : istMonth;
+    rangeStart = startOfIstMonth(base) ?? new Date();
+    rangeEnd = endOfIstMonthExclusive(base) ?? new Date(rangeStart.getTime() + 86400000);
   } else {
-    const year = Number(/^\d{4}$/.test(selectedDate) ? selectedDate : istYear);
-    rangeStart = new Date(Date.UTC(year, 0, 1));
-    rangeEnd = new Date(Date.UTC(year + 1, 0, 1));
+    const base = /^\d{4}$/.test(selectedDate) ? selectedDate : istYear;
+    rangeStart = startOfIstYear(base) ?? new Date();
+    rangeEnd = endOfIstYearExclusive(base) ?? new Date(rangeStart.getTime() + 86400000);
   }
   const isIsoDate = (value?: string): value is string =>
     !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
@@ -104,12 +101,11 @@ export default async function DashboardPage({
   let detailTo = isIsoDate(params.to) ? params.to : "";
   if (detailFrom && detailTo && detailTo < detailFrom) detailTo = detailFrom;
   const hasRange = Boolean(detailFrom && detailTo);
-  const detailStart = hasRange ? new Date(`${detailFrom}T00:00:00.000Z`) : null;
+  const detailStart = hasRange ? startOfIstDay(detailFrom) : null;
   let detailEnd: Date | null = null;
   if (detailStart) {
-    const endDate = new Date(`${detailTo}T00:00:00.000Z`);
-    const nextDay = new Date(endDate.getTime() + 86400000);
-    detailEnd = nextDay <= detailStart ? new Date(detailStart.getTime() + 86400000) : nextDay;
+    const end = endOfIstDayExclusive(detailTo);
+    detailEnd = !end || end <= detailStart ? new Date(detailStart.getTime() + 86400000) : end;
   }
   const trendFormat =
     period === "day"
@@ -138,9 +134,7 @@ export default async function DashboardPage({
     month: "short",
     year: "numeric",
   });
-  const monthStart = new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1),
-  );
+  const monthStart = startOfIstMonth(istMonth) ?? new Date();
 
   const [
     totalStudents,
@@ -211,7 +205,7 @@ export default async function DashboardPage({
       {
         $group: {
           _id: {
-            $dateToString: { format: trendFormat, date: "$admissionDate" },
+            $dateToString: { format: trendFormat, date: "$admissionDate", timezone: "Asia/Kolkata" },
           },
           count: { $sum: 1 },
         },
@@ -222,7 +216,7 @@ export default async function DashboardPage({
       { $match: { paymentDate: { $gte: rangeStart, $lt: rangeEnd } } },
       {
         $group: {
-          _id: { $dateToString: { format: trendFormat, date: "$paymentDate" } },
+          _id: { $dateToString: { format: trendFormat, date: "$paymentDate", timezone: "Asia/Kolkata" } },
           total: { $sum: "$amountPaid" },
         },
       },

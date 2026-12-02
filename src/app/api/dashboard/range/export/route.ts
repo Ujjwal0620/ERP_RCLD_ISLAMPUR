@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import ExcelJS from "exceljs";
 import { requirePermission } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
+import { endOfIstDayExclusive, istDateKey, startOfIstDay } from "@/lib/ist-date";
 import FeePayment from "@/models/FeePayment";
 import Student from "@/models/Student";
 
@@ -38,17 +39,14 @@ function resolveRange(url: URL): { from: string; to: string; start: Date; end: D
   const isDate = (value: string | null): value is string => !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
   const from = isDate(url.searchParams.get("from")) ? (url.searchParams.get("from") as string) : `${get("year")}-${get("month")}-01`;
   const to = isDate(url.searchParams.get("to")) ? (url.searchParams.get("to") as string) : istDate;
-  const start = new Date(`${from}T00:00:00.000Z`);
-  let end = new Date(`${to}T00:00:00.000Z`);
-  end = new Date(end.getTime() + 86400000);
-  if (end <= start) end = new Date(start.getTime() + 86400000);
+  const start = startOfIstDay(from) ?? new Date();
+  let end = endOfIstDayExclusive(to);
+  if (!end || end <= start) end = new Date(start.getTime() + 86400000);
   return { from, to, start, end };
 }
 
 function dateOnly(value: unknown): string {
-  if (!value) return "";
-  const parsed = value instanceof Date ? value : new Date(String(value));
-  return Number.isNaN(parsed.getTime()) ? "" : parsed.toISOString().slice(0, 10);
+  return istDateKey(value);
 }
 
 function text(value: unknown): string {

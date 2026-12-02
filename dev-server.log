@@ -28,3 +28,12 @@
  ○ Compiling /_error ...
  GET /dashboard 404 in 2806ms
  ✓ Compiled /_error in 6.5s (1341 modules)
+ ✓ Compiled in 4.3s (1396 modules)
+ ✓ Compiled in 3.2s (1240 modules)
+ ✓ Compiled in 3.3s (1254 modules)
+ ○ Compiling /login ...
+ ✓ Compiled /login in 1302ms (798 modules)
+ GET /login 200 in 2375ms
+ ○ Compiling /api/dashboard/exports ...
+ ✓ Compiled /api/dashboard/exports in 3.8s (1952 modules)
+ GET /api/dashboard/exports?type=both&from=2026-05-15&to=2026-05-15 401 in 5306ms

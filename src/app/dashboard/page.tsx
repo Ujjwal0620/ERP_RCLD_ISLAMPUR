@@ -9,6 +9,7 @@ import DashboardAuditClient, {
   type OrphanRow,
   type StudentAuditRow,
 } from "@/components/dashboard/DashboardAuditClient";
+import DashboardExportPanel from "@/components/dashboard/DashboardExportPanel";
 import DashboardPeriodPicker from "@/components/dashboard/DashboardPeriodPicker";
 import DashboardRangePanel, {
   type RangeAdmissionDetail,
@@ -473,6 +474,8 @@ export default async function DashboardPage({
           <DashboardPeriodPicker period={period} value={selectedDate} />
         </div>
       </div>
+
+      <DashboardExportPanel />
 
       <div className="notice-panel known-conflicts">
         <b>Data migration tip — duplicate registration numbers</b>

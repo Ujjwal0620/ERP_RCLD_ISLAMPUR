@@ -3924,3 +3924,125 @@ input {
   margin-top: 8px;
   padding-top: 3px;
 }
+.dashboard-export {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 14px 20px;
+  margin: 0 0 18px;
+  padding: 16px 18px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 10px 30px rgba(15, 34, 77, 0.05);
+}
+.dashboard-export-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-right: auto;
+}
+.dashboard-export-head h3 {
+  margin: 2px 0 0;
+  font: 800 15px Manrope;
+  color: #0b1a3a;
+}
+.dashboard-export-modes {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  background: #eef2fb;
+  border-radius: 999px;
+}
+.dashboard-export-modes button {
+  border: 0;
+  background: transparent;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font: 700 10px Manrope;
+  color: #54648a;
+  cursor: pointer;
+}
+.dashboard-export-modes button.active {
+  background: #315be8;
+  color: #fff;
+}
+.dashboard-export-dates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+.dashboard-export-field {
+  display: grid;
+  gap: 4px;
+  font: 700 9px Manrope;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #7180a0;
+}
+.dashboard-export-field input {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fff;
+  color: #182338;
+  font: 600 11px Manrope;
+}
+.dashboard-export-range {
+  margin: 0;
+  padding-bottom: 10px;
+  font: 800 11px Manrope;
+  color: #315be8;
+}
+.dashboard-export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.export-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: #315be8;
+  color: #fff;
+  font: 700 11px Manrope;
+  cursor: pointer;
+}
+.export-button.subtle {
+  background: #fff;
+  color: #315be8;
+  border-color: #c7d4f6;
+}
+.export-button:disabled {
+  opacity: 0.7;
+  cursor: progress;
+}
+.export-spinner {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  animation: export-spin 0.7s linear infinite;
+}
+@keyframes export-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (max-width: 720px) {
+  .dashboard-export {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .dashboard-export-actions .export-button {
+    flex: 1;
+  }
+}

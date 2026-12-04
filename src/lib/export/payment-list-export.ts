@@ -1,4 +1,6 @@
 import ExcelJS from "exceljs";
+import { dashDate } from "@/lib/export/export-labels";
+import { normalizeFeePayment, normalizePaymentMode } from "@/lib/fees/fee-ledger";
 
 const THIN = { style: "thin" as const, color: { argb: "FF000000" } };
 const ALL_BORDERS = { top: THIN, left: THIN, bottom: THIN, right: THIN } as const;
@@ -6,6 +8,11 @@ const TITLE_FILL = "FFBFBFBF";
 const HEADER_FILL = "FFE7E6E6";
 const FONT = "Calibri";
 
+/**
+ * One shared row contract for every Student Payment List export: the Dashboard
+ * panel, the fee-entry screen and the dashboard workbook all feed this.
+ * `paymentDateKey` is an IST date key (YYYY-MM-DD).
+ */
 export type PaymentListRow = {
   stCode: string;
   name: string;
@@ -13,6 +20,7 @@ export type PaymentListRow = {
   mrNo: string;
   paymentDateKey: string;
   paymentMode: string;
+  transactionId?: string;
   admissionFee: number;
   installmentFee: number;
   otherFees: Record<string, number>;
@@ -24,6 +32,19 @@ export type PaymentListExportInput = {
   rangeLabel: string;
 };
 
+/** Safe numeric parser: comma-formatted strings and blanks never become NaN. */
+export function toNum(value: unknown): number {
+  if (typeof value === "number") return Number.isFinite(value) ? value : 0;
+  if (typeof value === "string") {
+    const parsed = Number(value.replace(/,/g, "").trim());
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+}
+
+const round2 = (value: number) => Math.round(value * 100) / 100;
+
+/** Others cell: 7 heads in the reference order, plus legacy misc when present. */
 const OTHER_DISPLAY_ORDER: Array<{ key: string; label: string }> = [
   { key: "registrationFee", label: "REGISTRATION FEE" },
   { key: "labCharge", label: "LAB CHARGE" },
@@ -32,6 +53,7 @@ const OTHER_DISPLAY_ORDER: Array<{ key: string; label: string }> = [
   { key: "idCard", label: "ID CARD" },
   { key: "kits", label: "KITS" },
   { key: "certificateCorrection", label: "CERTIFICATES" },
+  { key: "legacyOther", label: "OTHER" },
 ];
 
 const SYNOPSIS_ROWS: Array<{ no: number; label: string; feeKey: string }> = [
@@ -46,35 +68,131 @@ const SYNOPSIS_ROWS: Array<{ no: number; label: string; feeKey: string }> = [
   { no: 9, label: "Kits", feeKey: "kits" },
 ];
 
-const money = (value: unknown): number => {
-  const parsed = Number(value ?? 0);
-  return Number.isFinite(parsed) ? Math.round(Math.max(0, parsed) * 100) / 100 : 0;
-};
+const text = (value: unknown): string =>
+  value === undefined || value === null ? "" : String(value).trim();
 
-function buildOthersCell(otherFees: Record<string, number>): string {
-  const items = OTHER_DISPLAY_ORDER.filter(
-    head => money(otherFees[head.key]) > 0
-  ).map(head => `${head.label}:- ${money(otherFees[head.key]).toFixed(2)}`);
+const money = (value: unknown): number => round2(Math.max(0, toNum(value)));
 
-  if (items.length === 0) return "-";
+/**
+ * The DB stores the online reference on `transactionId`; older rows may only
+ * carry `referenceNumber`. All of these map to the same printed value.
+ */
+export function paymentTransactionId(record: Record<string, unknown>): string {
+  for (const key of ["transactionId", "utrNumber", "txnId", "utr", "referenceNumber"]) {
+    const value = text(record[key]);
+    if (value) return value;
+  }
+  return "";
+}
 
+/**
+ * Maps one Mongo payment record into a shared export row. Normalisation is the
+ * same engine the fee ledger uses, so exports can never disagree with receipts.
+ */
+export function buildPaymentListRow(
+  record: Record<string, unknown>,
+  options?: { nameFallback?: string; courseFallback?: string },
+): PaymentListRow {
+  const normalized = normalizeFeePayment(record as never, { legacyFallback: "installment" });
+  const otherFees: Record<string, number> = {
+    registrationFee: normalized.otherFees.registrationFee,
+    labCharge: normalized.otherFees.labCharge,
+    lateFine: normalized.otherFees.lateFine,
+    examFee: normalized.otherFees.examFee,
+    idCard: normalized.otherFees.idCard,
+    kits: normalized.otherFees.kits,
+    certificateCorrection: normalized.otherFees.certificateCorrection,
+    legacyOther: normalized.otherFees.legacyOther,
+  };
+  // Legacy receipts whose amountPaid exceeds the decomposed heads keep the
+  // difference in Other so the Total column never loses collected money.
+  const headTotal = round2(
+    normalized.admissionFee +
+      normalized.installmentFee +
+      Object.values(otherFees).reduce((sum, amount) => sum + money(amount), 0),
+  );
+  const difference = round2(normalized.amountPaid - headTotal);
+  if (difference > 0.5) otherFees.legacyOther = round2(otherFees.legacyOther + difference);
+  const total = round2(
+    normalized.admissionFee +
+      normalized.installmentFee +
+      Object.values(otherFees).reduce((sum, amount) => sum + money(amount), 0),
+  );
+
+  return {
+    stCode: text(record.stCode),
+    name: text(record.studentNameClean || record.rawStudentName || options?.nameFallback),
+    course: text(record.course || options?.courseFallback),
+    mrNo: text(record.mrNo),
+    paymentDateKey: text(normalized.paymentDateKey),
+    paymentMode: normalizePaymentMode(record.paymentMode ?? record.paymentMethod),
+    transactionId: paymentTransactionId(record),
+    admissionFee: normalized.admissionFee,
+    installmentFee: normalized.installmentFee,
+    otherFees,
+    total,
+  };
+}
+
+function rowFeeMap(row: PaymentListRow): Record<string, number> {
+  return {
+    registrationFee: money(row.otherFees.registrationFee),
+    admissionFee: money(row.admissionFee),
+    installmentFee: money(row.installmentFee),
+    labCharge: money(row.otherFees.labCharge),
+    lateFine: money(row.otherFees.lateFine),
+    idCard: money(row.otherFees.idCard),
+    examFee: money(row.otherFees.examFee),
+    certificateCorrection: money(row.otherFees.certificateCorrection),
+    kits: money(row.otherFees.kits),
+    legacyOther: money(row.otherFees.legacyOther),
+  };
+}
+
+function othersItems(fees: Record<string, number>): string[] {
+  return OTHER_DISPLAY_ORDER.filter((head) => money(fees[head.key]) > 0).map(
+    (head) => `${head.label}:- ${money(fees[head.key]).toFixed(2)}`,
+  );
+}
+
+function buildOthersCell(fees: Record<string, number>): string | null {
+  const items = othersItems(fees);
+  if (items.length === 0) return null;
   const lines: string[] = [];
-  for (let i = 0; i < items.length; i += 2) {
-    const pair = items.slice(i, i + 2);
-    lines.push(pair.join(" , "));
+  for (let index = 0; index < items.length; index += 2) {
+    lines.push(items.slice(index, index + 2).join(" , "));
   }
   return lines.join("\n");
 }
 
-function othersLineCount(otherFees: Record<string, number>): number {
-  const count = OTHER_DISPLAY_ORDER.filter(
-    head => money(otherFees[head.key]) > 0
-  ).length;
-  if (count === 0) return 1;
-  return Math.ceil(count / 2);
+function othersLineCount(fees: Record<string, number>): number {
+  return Math.max(1, Math.ceil(othersItems(fees).length / 2));
 }
 
-function borderMergedRow(sheet: ExcelJS.Worksheet, rowNumber: number, fromCol: number, toCol: number) {
+function modeCellValue(row: PaymentListRow): string {
+  if (row.paymentMode !== "CASH") {
+    const transactionId = text(row.transactionId);
+    return transactionId ? `ONLINE\nTxn ID: ${transactionId}` : "ONLINE";
+  }
+  return "CASH";
+}
+
+function modeLineCount(row: PaymentListRow): number {
+  return row.paymentMode === "CASH" || !text(row.transactionId) ? 1 : 2;
+}
+
+/** Numeric codes stay numeric (no Excel warning triangles); other codes text. */
+function codeValue(value: string): string | number {
+  const trimmed = text(value);
+  return /^\d{1,15}$/.test(trimmed) ? Number(trimmed) : trimmed;
+}
+
+function borderMergedRow(
+  sheet: ExcelJS.Worksheet,
+  rowNumber: number,
+  fromCol: number,
+  toCol: number,
+) {
   for (let column = fromCol; column <= toCol; column += 1) {
     sheet.getCell(rowNumber, column).border = ALL_BORDERS;
   }
@@ -93,88 +211,88 @@ function setPrintSetup(sheet: ExcelJS.Worksheet, lastColumn: string, lastRow: nu
   };
 }
 
-function setWidths(sheet: ExcelJS.Worksheet, widths: number[]) {
-  widths.forEach((width, index) => {
-    sheet.getColumn(index + 1).width = Math.max(7, Math.min(52, width));
-  });
-}
+const LAST_COLUMN = 11;
 
-const longest = (values: string[], minimum: number, padding = 2) =>
-  Math.max(minimum, ...values.map((value) => String(value ?? "").length + padding));
-
-export function buildPaymentListWorkbook(input: PaymentListExportInput): ExcelJS.Workbook {
+/**
+ * Appends the exact "STUDENT PAYMENT LIST" sheet (main table + SYNOPSIS) to an
+ * existing workbook. Used by the standalone export and the Dashboard workbook.
+ */
+export function appendPaymentListSheet(
+  workbook: ExcelJS.Workbook,
+  input: PaymentListExportInput,
+): ExcelJS.Worksheet {
   const { rows, rangeLabel } = input;
-  const workbook = new ExcelJS.Workbook();
-  workbook.creator = "RCLD ISLAMPUR ERP";
-  workbook.created = new Date();
-
   const sheet = workbook.addWorksheet("Payment List");
-  const lastDataCol = 11;
 
-  sheet.mergeCells(1, 1, 1, lastDataCol);
+  sheet.mergeCells(1, 1, 1, LAST_COLUMN);
   const titleCell = sheet.getCell(1, 1);
   titleCell.value = `STUDENT PAYMENT LIST (${rangeLabel})`;
   titleCell.font = { name: FONT, size: 14, bold: true };
   titleCell.alignment = { horizontal: "center", vertical: "middle" };
   titleCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: TITLE_FILL } };
-  borderMergedRow(sheet, 1, 1, lastDataCol);
-  sheet.getRow(1).height = 30;
+  borderMergedRow(sheet, 1, 1, LAST_COLUMN);
+  sheet.getRow(1).height = 26;
 
-  const headers = ["Sl No", "St_Code", "Student Name", "Course", "MR No.", "Date of Payment", "Mode of payment", "Admission Fees", "Installment", "Others", "Total"];
+  const headers = [
+    "Sl No",
+    "St_Code",
+    "Student Name",
+    "Course",
+    "MR No.",
+    "Date of Payment",
+    "Mode of payment",
+    "Admission Fees",
+    "Installment",
+    "Others",
+    "Total",
+  ];
   const headerRow = sheet.getRow(2);
-  headerRow.height = 22;
+  headerRow.height = 30;
   headers.forEach((header, index) => {
     const cell = headerRow.getCell(index + 1);
     cell.value = header;
     cell.font = { name: FONT, size: 11, bold: true };
     cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
-    cell.border = { ...ALL_BORDERS };
+    cell.border = ALL_BORDERS;
     cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: HEADER_FILL } };
   });
 
-  let grandTotal = 0;
-  const cashTotals = new Map<string, number>();
-  const onlineTotals = new Map<string, number>();
-
-  for (const head of SYNOPSIS_ROWS) {
-    cashTotals.set(head.feeKey, 0);
-    onlineTotals.set(head.feeKey, 0);
+  const synopsisKeys = [...SYNOPSIS_ROWS.map((head) => head.feeKey), "legacyOther"];
+  const cashTotals: Record<string, number> = {};
+  const onlineTotals: Record<string, number> = {};
+  for (const key of synopsisKeys) {
+    cashTotals[key] = 0;
+    onlineTotals[key] = 0;
   }
 
+  let mainGrandTotal = 0;
   rows.forEach((row, index) => {
     const line = sheet.getRow(index + 3);
-    const lineCount = Math.max(1, othersLineCount(row.otherFees));
-    line.height = 15 + lineCount * 13;
+    const fees = rowFeeMap(row);
+    const total = round2(Object.values(fees).reduce((sum, value) => sum + value, 0));
+    mainGrandTotal = round2(mainGrandTotal + total);
 
-    const mode = row.paymentMode === "CASH" ? "CASH" : "ONLINE";
-    const total = money(row.total);
-    grandTotal = Math.round((grandTotal + total) * 100) / 100;
+    const bucket = row.paymentMode === "CASH" ? cashTotals : onlineTotals;
+    for (const key of synopsisKeys) bucket[key] = round2(bucket[key] + fees[key]);
 
-    // Split the synopsis strictly by the row's payment mode so cash and online
-    // columns each reconcile to their own receipts.
-    const modeTotals = mode === "CASH" ? cashTotals : onlineTotals;
-    for (const head of SYNOPSIS_ROWS) {
-      const feeValue = money(row.otherFees[head.feeKey]);
-      if (head.feeKey === "admissionFee") {
-        modeTotals.set(head.feeKey, modeTotals.get(head.feeKey)! + money(row.admissionFee));
-      } else if (head.feeKey === "installmentFee") {
-        modeTotals.set(head.feeKey, modeTotals.get(head.feeKey)! + money(row.installmentFee));
-      } else {
-        modeTotals.set(head.feeKey, modeTotals.get(head.feeKey)! + feeValue);
-      }
-    }
+    const othersText = buildOthersCell(fees);
+    const modeText = modeCellValue(row);
+    line.height = Math.max(
+      22,
+      Math.max(othersLineCount(fees), modeLineCount(row)) * 16 + 8,
+    );
 
-    const values: Array<string | number> = [
+    const values: Array<string | number | null> = [
       index + 1,
-      row.stCode,
-      String(row.name).toUpperCase(),
-      row.course,
-      row.mrNo,
-      row.paymentDateKey,
-      mode,
+      codeValue(row.stCode),
+      text(row.name).toUpperCase(),
+      text(row.course),
+      codeValue(row.mrNo),
+      dashDate(row.paymentDateKey),
+      modeText,
       money(row.admissionFee),
       money(row.installmentFee),
-      buildOthersCell(row.otherFees),
+      othersText,
       total,
     ];
 
@@ -182,144 +300,173 @@ export function buildPaymentListWorkbook(input: PaymentListExportInput): ExcelJS
       const cell = line.getCell(columnIndex + 1);
       cell.value = entry;
       cell.font = { name: FONT, size: 10.5 };
-      cell.border = { ...ALL_BORDERS };
-      cell.alignment = {
-        horizontal: "center",
-        vertical: "middle",
-        wrapText: columnIndex === 9,
-      };
+      cell.border = ALL_BORDERS;
+      cell.alignment = { horizontal: "center", vertical: "middle", wrapText: columnIndex >= 6 };
       if (typeof entry === "number") cell.numFmt = "#,##0.00";
-      if (columnIndex === 1 || columnIndex === 4) cell.numFmt = "@";
+      if (columnIndex === 0) cell.numFmt = "0";
+      if (columnIndex === 1 || columnIndex === 4) {
+        cell.numFmt = typeof entry === "number" ? "0" : "@";
+      }
     });
   });
 
   const lastDataRow = rows.length + 2;
-
-  const totalRow = sheet.getRow(lastDataRow + 1);
-  totalRow.height = 20;
+  const mainTotalRow = lastDataRow + 1;
+  const totalRow = sheet.getRow(mainTotalRow);
+  totalRow.height = 22;
   const totalLabel = totalRow.getCell(10);
   totalLabel.value = "Total-";
   totalLabel.font = { name: FONT, size: 11, bold: true };
   totalLabel.alignment = { horizontal: "center", vertical: "middle" };
-  totalLabel.border = { ...ALL_BORDERS };
+  totalLabel.border = ALL_BORDERS;
   const totalValue = totalRow.getCell(11);
-  totalValue.value = rows.length ? { formula: `SUM(K3:K${lastDataRow})`, result: grandTotal } : 0;
+  totalValue.value = rows.length
+    ? { formula: `SUM(K3:K${lastDataRow})`, result: mainGrandTotal }
+    : 0;
   totalValue.font = { name: FONT, size: 11, bold: true };
   totalValue.alignment = { horizontal: "center", vertical: "middle" };
-  totalValue.border = { ...ALL_BORDERS };
+  totalValue.border = ALL_BORDERS;
   totalValue.numFmt = "#,##0.00";
 
-  const synopsisStartRow = lastDataRow + 3;
-  const synopsisTitleRow = synopsisStartRow;
-  const synopsisHeaderRow = synopsisStartRow + 1;
-  const synopsisFirstDataRow = synopsisStartRow + 2;
-  const synopsisLastDataRow = synopsisStartRow + 10;
-  const synopsisTotalRow = synopsisStartRow + 11;
-  const synopsisGrandTotalRow = synopsisStartRow + 12;
+  // --- SYNOPSIS (columns C..F) ---------------------------------------------
+  const spacerRow = mainTotalRow + 1;
+  const synTitleRow = spacerRow + 1;
+  const synHeaderRow = synTitleRow + 1;
+  const synStartRow = synHeaderRow + 1;
 
-  sheet.mergeCells(synopsisTitleRow, 3, synopsisTitleRow, 6);
-  const synTitle = sheet.getCell(synopsisTitleRow, 3);
+  const synopsisRows = [...SYNOPSIS_ROWS];
+  // Legacy misc only appears when a historical receipt actually carried it.
+  if (cashTotals.legacyOther > 0 || onlineTotals.legacyOther > 0) {
+    synopsisRows.push({ no: synopsisRows.length + 1, label: "Other", feeKey: "legacyOther" });
+  }
+  const synEndRow = synStartRow + synopsisRows.length - 1;
+  const synTotalRow = synEndRow + 1;
+  const synGrandTotalRow = synTotalRow + 1;
+
+  sheet.mergeCells(synTitleRow, 3, synTitleRow, 6);
+  const synTitle = sheet.getCell(synTitleRow, 3);
   synTitle.value = "SYNOPSIS";
   synTitle.font = { name: FONT, size: 12, bold: true };
   synTitle.alignment = { horizontal: "center", vertical: "middle" };
   synTitle.fill = { type: "pattern", pattern: "solid", fgColor: { argb: TITLE_FILL } };
-  borderMergedRow(sheet, synopsisTitleRow, 3, 6);
-  sheet.getRow(synopsisTitleRow).height = 22;
+  borderMergedRow(sheet, synTitleRow, 3, 6);
+  sheet.getRow(synTitleRow).height = 22;
 
   const synHeaders = ["Sl No", "Particulars of fees", "Cash", "Online"];
-  const synHeaderRow = sheet.getRow(synopsisHeaderRow);
-  synHeaderRow.height = 20;
+  const synHeaderRowRef = sheet.getRow(synHeaderRow);
+  synHeaderRowRef.height = 20;
   synHeaders.forEach((header, index) => {
-    const cell = synHeaderRow.getCell(3 + index);
+    const cell = synHeaderRowRef.getCell(3 + index);
     cell.value = header;
     cell.font = { name: FONT, size: 11, bold: true };
     cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
-    cell.border = { ...ALL_BORDERS };
+    cell.border = ALL_BORDERS;
     cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: HEADER_FILL } };
   });
 
-  SYNOPSIS_ROWS.forEach((head, i) => {
-    const rowNum = synopsisFirstDataRow + i;
-    const line = sheet.getRow(rowNum);
+  synopsisRows.forEach((head, index) => {
+    const rowNumber = synStartRow + index;
+    const line = sheet.getRow(rowNumber);
     line.height = 18;
 
     const noCell = line.getCell(3);
     noCell.value = head.no;
     noCell.font = { name: FONT, size: 10.5 };
-    noCell.border = { ...ALL_BORDERS };
     noCell.alignment = { horizontal: "center", vertical: "middle" };
+    noCell.border = ALL_BORDERS;
+    noCell.numFmt = "0";
 
     const labelCell = line.getCell(4);
     labelCell.value = head.label;
     labelCell.font = { name: FONT, size: 10.5 };
-    labelCell.border = { ...ALL_BORDERS };
     labelCell.alignment = { horizontal: "center", vertical: "middle" };
-
-    const cashSum = cashTotals.get(head.feeKey) ?? 0;
-    const onlineSum = onlineTotals.get(head.feeKey) ?? 0;
+    labelCell.border = ALL_BORDERS;
 
     const cashCell = line.getCell(5);
-    cashCell.value = rows.length ? { formula: `""`, result: cashSum } : cashSum;
+    const cashValue = cashTotals[head.feeKey] ?? 0;
+    cashCell.value = cashValue > 0 ? cashValue : null;
     cashCell.font = { name: FONT, size: 10.5 };
-    cashCell.border = { ...ALL_BORDERS };
     cashCell.alignment = { horizontal: "center", vertical: "middle" };
+    cashCell.border = ALL_BORDERS;
     cashCell.numFmt = "#,##0.00";
 
     const onlineCell = line.getCell(6);
-    onlineCell.value = rows.length ? { formula: `""`, result: onlineSum } : onlineSum;
+    const onlineValue = onlineTotals[head.feeKey] ?? 0;
+    onlineCell.value = onlineValue > 0 ? onlineValue : null;
     onlineCell.font = { name: FONT, size: 10.5 };
-    onlineCell.border = { ...ALL_BORDERS };
     onlineCell.alignment = { horizontal: "center", vertical: "middle" };
+    onlineCell.border = ALL_BORDERS;
     onlineCell.numFmt = "#,##0.00";
   });
 
-  const totalRowNum = synopsisTotalRow;
-  const totalD = sheet.getCell(totalRowNum, 4);
-  totalD.value = "Total";
-  totalD.font = { name: FONT, size: 11, bold: true };
-  totalD.alignment = { horizontal: "center", vertical: "middle" };
-  totalD.border = { ...ALL_BORDERS };
+  const totalCash = round2(
+    Object.values(cashTotals).reduce((sum, value) => sum + value, 0),
+  );
+  const totalOnline = round2(
+    Object.values(onlineTotals).reduce((sum, value) => sum + value, 0),
+  );
 
-  const totalE = sheet.getCell(totalRowNum, 5);
-  totalE.value = rows.length ? { formula: `SUM(E${synopsisFirstDataRow}:E${synopsisLastDataRow})`, result: Array.from(cashTotals.values()).reduce((a, b) => a + b, 0) } : 0;
-  totalE.font = { name: FONT, size: 11, bold: true };
-  totalE.alignment = { horizontal: "center", vertical: "middle" };
-  totalE.border = { ...ALL_BORDERS };
-  totalE.numFmt = "#,##0.00";
+  const synTotal = sheet.getRow(synTotalRow);
+  synTotal.height = 20;
+  const synTotalLabel = synTotal.getCell(4);
+  synTotalLabel.value = "Total";
+  synTotalLabel.font = { name: FONT, size: 11, bold: true };
+  synTotalLabel.alignment = { horizontal: "center", vertical: "middle" };
+  synTotalLabel.border = ALL_BORDERS;
 
-  const totalF = sheet.getCell(totalRowNum, 6);
-  totalF.value = rows.length ? { formula: `SUM(F${synopsisFirstDataRow}:F${synopsisLastDataRow})`, result: Array.from(onlineTotals.values()).reduce((a, b) => a + b, 0) } : 0;
-  totalF.font = { name: FONT, size: 11, bold: true };
-  totalF.alignment = { horizontal: "center", vertical: "middle" };
-  totalF.border = { ...ALL_BORDERS };
-  totalF.numFmt = "#,##0.00";
+  const synTotalCash = synTotal.getCell(5);
+  synTotalCash.value = rows.length
+    ? { formula: `SUM(E${synStartRow}:E${synEndRow})`, result: totalCash }
+    : 0;
+  synTotalCash.font = { name: FONT, size: 11, bold: true };
+  synTotalCash.alignment = { horizontal: "center", vertical: "middle" };
+  synTotalCash.border = ALL_BORDERS;
+  synTotalCash.numFmt = "#,##0.00";
 
-  const grandRowNum = synopsisGrandTotalRow;
-  const grandD = sheet.getCell(grandRowNum, 4);
-  grandD.value = "Grand Total";
-  grandD.font = { name: FONT, size: 11, bold: true };
-  grandD.alignment = { horizontal: "center", vertical: "middle" };
-  grandD.border = { ...ALL_BORDERS };
+  const synTotalOnline = synTotal.getCell(6);
+  synTotalOnline.value = rows.length
+    ? { formula: `SUM(F${synStartRow}:F${synEndRow})`, result: totalOnline }
+    : 0;
+  synTotalOnline.font = { name: FONT, size: 11, bold: true };
+  synTotalOnline.alignment = { horizontal: "center", vertical: "middle" };
+  synTotalOnline.border = ALL_BORDERS;
+  synTotalOnline.numFmt = "#,##0.00";
 
-  sheet.mergeCells(grandRowNum, 5, grandRowNum, 6);
-  const grandEF = sheet.getCell(grandRowNum, 5);
-  const grandTotalValue = Array.from(cashTotals.values()).reduce((a, b) => a + b, 0) + Array.from(onlineTotals.values()).reduce((a, b) => a + b, 0);
-  grandEF.value = rows.length ? { formula: `SUM(E${synopsisTotalRow}:F${synopsisTotalRow})`, result: grandTotalValue } : grandTotalValue;
-  grandEF.font = { name: FONT, size: 11, bold: true };
-  grandEF.alignment = { horizontal: "center", vertical: "middle" };
-  grandEF.border = { ...ALL_BORDERS };
-  grandEF.numFmt = "#,##0.00";
-  sheet.getCell(grandRowNum, 6).border = { ...ALL_BORDERS };
+  const grandRow = sheet.getRow(synGrandTotalRow);
+  grandRow.height = 20;
+  const grandLabel = grandRow.getCell(4);
+  grandLabel.value = "Grand Total";
+  grandLabel.font = { name: FONT, size: 11, bold: true };
+  grandLabel.alignment = { horizontal: "center", vertical: "middle" };
+  grandLabel.border = ALL_BORDERS;
 
-  setWidths(sheet, [
-    7, 12, 26, 18, 12, 16, 14, 16, 14, 46, 14,
-  ]);
+  sheet.mergeCells(synGrandTotalRow, 5, synGrandTotalRow, 6);
+  const grandValue = sheet.getCell(synGrandTotalRow, 5);
+  grandValue.value = rows.length
+    ? {
+        formula: `SUM(E${synTotalRow}:F${synTotalRow})`,
+        result: round2(totalCash + totalOnline),
+      }
+    : 0;
+  grandValue.font = { name: FONT, size: 11, bold: true };
+  grandValue.alignment = { horizontal: "center", vertical: "middle" };
+  grandValue.border = ALL_BORDERS;
+  grandValue.numFmt = "#,##0.00";
+  sheet.getCell(synGrandTotalRow, 6).border = ALL_BORDERS;
 
-  setPrintSetup(sheet, "K", grandRowNum);
-  return workbook;
+  [7, 12, 26, 18, 12, 18, 22, 16, 14, 46, 14].forEach((width, index) => {
+    sheet.getColumn(index + 1).width = width;
+  });
+
+  setPrintSetup(sheet, "K", synGrandTotalRow);
+  return sheet;
 }
 
-export function buildPaymentListFilename(rangeLabel: string): string {
-  const safe = rangeLabel.replace(/\//g, "-").replace(/ - /g, "_to_");
-  return `Student_Payment_List_${safe}.xlsx`;
+export function buildPaymentListWorkbook(input: PaymentListExportInput): ExcelJS.Workbook {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = "RCLD ISLAMPUR ERP";
+  workbook.created = new Date();
+  workbook.calcProperties.fullCalcOnLoad = true;
+  appendPaymentListSheet(workbook, input);
+  return workbook;
 }

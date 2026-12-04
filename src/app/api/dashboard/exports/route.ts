@@ -2,14 +2,16 @@ import { NextResponse } from "next/server";
 import { requirePermission } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
 import { endOfIstDayExclusive, istDateKey, startOfIstDay } from "@/lib/ist-date";
-import { normalizeFeePayment } from "@/lib/fees/fee-ledger";
 import {
   buildDashboardWorkbook,
   exportFileName,
   type AdmissionExportRow,
   type DashboardExportType,
-  type PaymentExportRow,
 } from "@/lib/export/dashboard-export";
+import {
+  buildPaymentListRow,
+  type PaymentListRow,
+} from "@/lib/export/payment-list-export";
 import FeePayment from "@/models/FeePayment";
 import Student from "@/models/Student";
 
@@ -133,52 +135,18 @@ export async function GET(request: Request) {
       }
     }
 
-    const paymentRows: PaymentExportRow[] = payments.map((payment) => {
-      const normalized = normalizeFeePayment(payment as never, { legacyFallback: "installment" });
-      const otherFees: Record<string, number> = {
-        registrationFee: normalized.otherFees.registrationFee,
-        labCharge: normalized.otherFees.labCharge,
-        lateFine: normalized.otherFees.lateFine,
-        idCard: normalized.otherFees.idCard,
-        examFee: normalized.otherFees.examFee,
-        kits: normalized.otherFees.kits,
-        certificateCorrection: normalized.otherFees.certificateCorrection,
-        legacyOther: normalized.otherFees.legacyOther,
-      };
+    const paymentRows: PaymentListRow[] = payments.map((payment) => {
       const profile = profileByCode.get(text(payment.stCode));
-      const admissionFee = normalized.admissionFee;
-      const installmentFee = normalized.installmentFee;
-      const othersTotal = Object.values(otherFees).reduce((sum, amount) => sum + amount, 0);
-      // Legacy receipts whose stored amountPaid is larger than the decomposed
-      // heads keep the difference in Other, so Total always reconciles and no
-      // collected money silently disappears from the grand total.
-      const headTotal = Math.round((admissionFee + installmentFee + othersTotal) * 100) / 100;
-      if (normalized.amountPaid > headTotal + 0.5) {
-        otherFees.legacyOther = Math.round((otherFees.legacyOther + normalized.amountPaid - headTotal) * 100) / 100;
-      }
-      return {
-        stCode: text(payment.stCode),
-        name: text(
-          payment.studentNameClean ||
-            payment.rawStudentName ||
-            profile?.cleanName ||
+      return buildPaymentListRow(payment as unknown as Record<string, unknown>, {
+        nameFallback: text(
+          profile?.cleanName ||
             profile?.fullName ||
             profile?.studentName ||
             profile?.applicantName ||
             profile?.rawName,
         ),
-        course: text(payment.course || profile?.course || profile?.courseName || profile?.currentCourse),
-        mrNo: text(payment.mrNo),
-        paymentDateKey: text(normalized.paymentDateKey || istDateKey(payment.paymentDate)),
-        paymentMode: normalized.paymentMode === "UNKNOWN" ? "" : normalized.paymentMode,
-        admissionFee,
-        installmentFee,
-        otherFees,
-        total: Math.round(
-          (admissionFee + installmentFee + Object.values(otherFees).reduce((sum, amount) => sum + amount, 0)) *
-            100,
-        ) / 100,
-      };
+        courseFallback: text(profile?.course || profile?.courseName || profile?.currentCourse),
+      });
     });
 
     const workbook = buildDashboardWorkbook({

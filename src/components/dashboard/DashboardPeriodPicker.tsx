@@ -26,10 +26,45 @@ export default function DashboardPeriodPicker({ period, value }: Props) {
     router.push(`/dashboard?${query.toString()}`);
   }
 
-  return <div className="period-picker">
-    <div className="period-tabs">{(["day", "month", "year"] as const).map(item => <button key={item} type="button" className={selected === item ? "active" : ""} onClick={() => apply(item)}>{item === "day" ? "Day" : item === "month" ? "Month" : "Year"}</button>)}</div>
-    <label className="period-calendar"><span>{selected === "day" ? "Pick date" : selected === "month" ? "Pick month" : "Pick year"}</span>
-      {selected === "year" ? <input type="number" min={2000} max={2100} value={dateValue} placeholder="YYYY" onChange={event => apply("year", event.target.value)} /> : <input type={selected === "day" ? "date" : "month"} value={dateValue} onChange={event => apply(selected, event.target.value)} />}
-    </label>
-  </div>;
+  return (
+    <div className="period-picker">
+      <div className="period-tabs">
+        {(["day", "month", "year"] as const).map((item) => (
+          <button
+            key={item}
+            type="button"
+            className={selected === item ? "active" : ""}
+            onClick={() => apply(item)}
+          >
+            {item === "day" ? "Day" : item === "month" ? "Month" : "Year"}
+          </button>
+        ))}
+      </div>
+      <label className="period-calendar">
+        <span>
+          {selected === "day"
+            ? "Pick date"
+            : selected === "month"
+              ? "Pick month"
+              : "Pick year"}
+        </span>
+        {selected === "year" ? (
+          <input
+            type="number"
+            min={2000}
+            max={2100}
+            value={dateValue}
+            placeholder="YYYY"
+            onChange={(event) => apply("year", event.target.value)}
+          />
+        ) : (
+          <input
+            type={selected === "day" ? "date" : "month"}
+            value={dateValue}
+            onChange={(event) => apply(selected, event.target.value)}
+          />
+        )}
+      </label>
+    </div>
+  );
 }

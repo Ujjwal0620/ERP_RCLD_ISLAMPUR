@@ -2,9 +2,12 @@ import { NextResponse } from "next/server";
 import { requirePermission } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
 import { endOfIstDayExclusive, istDateKey, startOfIstDay } from "@/lib/ist-date";
-import { normalizeFeePayment } from "@/lib/fees/fee-ledger";
+import { paymentListFileName } from "@/lib/export/export-labels";
+import {
+  buildPaymentListRow,
+  buildPaymentListWorkbook,
+} from "@/lib/export/payment-list-export";
 import FeePayment from "@/models/FeePayment";
-import { buildPaymentListWorkbook, buildPaymentListFilename } from "@/lib/export/payment-list-export";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -79,39 +82,16 @@ export async function GET(request: Request) {
       .limit(20000)
       .lean();
 
-    const mappedRows = payments.map((payment) => {
-      const normalized = normalizeFeePayment(payment as never, { legacyFallback: "installment" });
-      const total = Math.round(
-        (normalized.admissionFee + normalized.installmentFee + normalized.otherFeesTotal) * 100
-      ) / 100;
-      const mode = normalized.paymentMode === "CASH" ? "CASH" : "ONLINE";
-      return {
-        stCode: text(payment.stCode),
-        name: text(payment.studentNameClean || payment.rawStudentName || ""),
-        course: text(payment.course || ""),
-        mrNo: text(payment.mrNo),
-        paymentDateKey: text(normalized.paymentDateKey || istDateKey(payment.paymentDate)),
-        paymentMode: mode,
-        admissionFee: normalized.admissionFee,
-        installmentFee: normalized.installmentFee,
-        otherFees: {
-          registrationFee: normalized.otherFees.registrationFee,
-          labCharge: normalized.otherFees.labCharge,
-          lateFine: normalized.otherFees.lateFine,
-          examFee: normalized.otherFees.examFee,
-          idCard: normalized.otherFees.idCard,
-          kits: normalized.otherFees.kits,
-          certificateCorrection: normalized.otherFees.certificateCorrection,
-        },
-        total,
-      };
-    });
+    const mappedRows = payments.map((payment) =>
+      buildPaymentListRow(payment as unknown as Record<string, unknown>),
+    );
 
     // Legacy rows may still store modes like "Cash"/"BANK"/"UPI". Mode is
-    // normalized above, so filter after normalization instead of in MongoDB.
-    const rows = modeFilter === "CASH" || modeFilter === "ONLINE"
-      ? mappedRows.filter((row) => row.paymentMode === modeFilter)
-      : mappedRows;
+    // normalized in the shared mapper, so filter after normalization.
+    const rows =
+      modeFilter === "CASH" || modeFilter === "ONLINE"
+        ? mappedRows.filter((row) => row.paymentMode === modeFilter)
+        : mappedRows;
 
     if (rows.length === 0) {
       return NextResponse.json({ ok: false, error: "NO_RECORDS", from, to }, { status: 404 });
@@ -124,7 +104,7 @@ export async function GET(request: Request) {
 
     const workbook = buildPaymentListWorkbook({ rows, rangeLabel });
     const buffer = await workbook.xlsx.writeBuffer();
-    const filename = buildPaymentListFilename(rangeLabel);
+    const filename = paymentListFileName({ from, to });
 
     return new NextResponse(new Uint8Array(buffer), {
       status: 200,

@@ -4,11 +4,11 @@ import { useState } from "react";
 import { istDateKey } from "@/lib/ist-date";
 import {
   exportFileName,
+  paymentListFileName,
   rangeHeading,
   type DashboardExportType,
   type ExportRange,
 } from "@/lib/export/export-labels";
-import { buildPaymentListFilename } from "@/lib/export/payment-list-export";
 
 type DateMode = "day" | "range";
 type Busy = DashboardExportType | null;
@@ -79,7 +79,7 @@ export default function DashboardExportPanel() {
         const objectUrl = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = objectUrl;
-        link.download = filenameFrom(response) ?? buildPaymentListFilename(rangeHeading(range));
+        link.download = filenameFrom(response) ?? paymentListFileName(range);
         document.body.appendChild(link);
         link.click();
         link.remove();

@@ -26,9 +26,13 @@ export function rangeFileSuffix(range: ExportRange): string {
     : `${dashDate(range.from)}_to_${dashDate(range.to)}`;
 }
 
+export function paymentListFileName(range: ExportRange): string {
+  return `Student_Payment_List_${rangeFileSuffix(range)}.xlsx`;
+}
+
 export function exportFileName(type: DashboardExportType, range: ExportRange): string {
   const suffix = rangeFileSuffix(range);
   if (type === "admissions") return `Student_Admission_${suffix}.xlsx`;
-  if (type === "payments") return `Student_Payment_${suffix}.xlsx`;
+  if (type === "payments") return paymentListFileName(range);
   return `Student_Admission_and_Payment_${suffix}.xlsx`;
 }

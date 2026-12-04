@@ -1,15 +1,18 @@
 import ExcelJS from "exceljs";
 import {
-  dashDate,
   exportFileName,
   rangeHeading,
-  slashDate,
   type DashboardExportType,
   type ExportRange,
 } from "@/lib/export/export-labels";
+import {
+  appendPaymentListSheet,
+  type PaymentListRow,
+} from "@/lib/export/payment-list-export";
 
-export { dashDate, exportFileName, rangeHeading, slashDate };
-export type { DashboardExportType, ExportRange };
+export { dashDate, exportFileName, rangeHeading, slashDate } from "@/lib/export/export-labels";
+export type { DashboardExportType, ExportRange } from "@/lib/export/export-labels";
+export type { PaymentListRow };
 
 export type AdmissionExportRow = {
   stCode: string;
@@ -21,64 +24,11 @@ export type AdmissionExportRow = {
   regNo: string;
 };
 
-export type PaymentExportRow = {
-  stCode: string;
-  name: string;
-  course: string;
-  mrNo: string;
-  paymentDateKey: string;
-  paymentMode: string;
-  admissionFee: number;
-  installmentFee: number;
-  /** All "Other" heads, including registration fee and legacy misc. */
-  otherFees: Record<string, number>;
-  total: number;
-};
-
 const THIN = { style: "thin" as const, color: { argb: "FF000000" } };
 const ALL_BORDERS = { top: THIN, left: THIN, bottom: THIN, right: THIN } as const;
-const HEADER_FILL = "FFE7E6E6";
 const FONT = "Calibri";
 
 const ADMISSION_HEADERS = ["Sl No", "St_Code", "St_Name", "Sex", "Father", "Ph No.", "Course", "Reg_No"];
-
-const PAYMENT_HEADERS = [
-  "Sl No",
-  "St_Code",
-  "Student Name",
-  "Course",
-  "MR No.",
-  "Date of Payment",
-  "Mode of payment",
-  "Admission Fees",
-  "Installment",
-  "Others",
-  "Total",
-];
-
-function money(value: unknown): number {
-  const parsed = Number(value ?? 0);
-  return Number.isFinite(parsed) ? Math.round(Math.max(0, parsed) * 100) / 100 : 0;
-}
-
-/**
- * Six fee heads across three fixed lines, exactly as required by the layout.
- * Registration fee / legacy misc amounts only get their own extra line when
- * they are non-zero, so no collected money is ever hidden from the sheet.
- */
-export function othersCell(others: Record<string, number>): string {
-  const value = (key: string) => money(others[key]);
-  const lines = [
-    `LAB CHARGE:- ${value("labCharge")} , LATE FINE:- ${value("lateFine")}`,
-    `EXAM_FEE:- ${value("examFee")} , ID_CARD:- ${value("idCard")}`,
-    `KITS:- ${value("kits")} , CERTIFICATE CR:-${value("certificateCorrection")}`,
-  ];
-  const registration = value("registrationFee");
-  if (registration > 0) lines.push(`REG FEE:- ${registration}`);
-  const misc = value("legacyOther");
-  if (misc > 0) lines.push(`OTHER:- ${misc}`);
-  return lines.join("\n");
-}
 
 function borderMergedRow(sheet: ExcelJS.Worksheet, rowNumber: number, columns: number) {
   for (let column = 1; column <= columns; column += 1) {
@@ -102,11 +52,7 @@ function applyTitle(
   sheet.getRow(1).height = height;
 }
 
-function applyHeaderRow(
-  sheet: ExcelJS.Worksheet,
-  headers: string[],
-  fill: string | null,
-) {
+function applyHeaderRow(sheet: ExcelJS.Worksheet, headers: string[]) {
   const row = sheet.getRow(2);
   row.height = 22;
   headers.forEach((header, index) => {
@@ -114,8 +60,7 @@ function applyHeaderRow(
     cell.value = header;
     cell.font = { name: FONT, size: 11, bold: true };
     cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
-    cell.border = { ...ALL_BORDERS };
-    if (fill) cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: fill } };
+    cell.border = ALL_BORDERS;
   });
 }
 
@@ -148,7 +93,7 @@ export function buildAdmissionSheet(
 ): ExcelJS.Worksheet {
   const sheet = workbook.addWorksheet("Admissions");
   applyTitle(sheet, `List of Student Admission(${rangeHeading(range)})`, 8, 36, true);
-  applyHeaderRow(sheet, ADMISSION_HEADERS, null);
+  applyHeaderRow(sheet, ADMISSION_HEADERS);
 
   rows.forEach((row, index) => {
     const line = sheet.getRow(index + 3);
@@ -167,7 +112,7 @@ export function buildAdmissionSheet(
       const cell = line.getCell(columnIndex + 1);
       cell.value = entry;
       cell.font = { name: FONT, size: 11 };
-      cell.border = { ...ALL_BORDERS };
+      cell.border = ALL_BORDERS;
       cell.alignment = {
         horizontal: columnIndex === 0 || columnIndex === 5 ? "right" : "left",
         vertical: "middle",
@@ -184,14 +129,14 @@ export function buildAdmissionSheet(
   label.value = "TOTAL-";
   label.font = { name: FONT, size: 11 };
   label.alignment = { horizontal: "left", vertical: "middle" };
-  label.border = { ...ALL_BORDERS };
+  label.border = ALL_BORDERS;
   const count = totalRow.getCell(6);
   count.value = rows.length
     ? { formula: `COUNTA(B3:B${lastDataRow})`, result: rows.length }
     : 0;
   count.font = { name: FONT, size: 11 };
   count.alignment = { horizontal: "right", vertical: "middle" };
-  count.border = { ...ALL_BORDERS };
+  count.border = ALL_BORDERS;
 
   setWidths(sheet, [
     9,
@@ -207,135 +152,29 @@ export function buildAdmissionSheet(
   return sheet;
 }
 
-export function buildPaymentSheet(
-  workbook: ExcelJS.Workbook,
-  rows: PaymentExportRow[],
-  range: ExportRange,
-): ExcelJS.Worksheet {
-  const sheet = workbook.addWorksheet("Payments");
-  applyTitle(sheet, `STUDENT PAYMENT LIST (${rangeHeading(range)})`, 11, 32, false);
-  applyHeaderRow(sheet, PAYMENT_HEADERS, HEADER_FILL);
-
-  let grandTotal = 0;
-  let cashTotal = 0;
-  let onlineTotal = 0;
-
-  rows.forEach((row, index) => {
-    const line = sheet.getRow(index + 3);
-    line.height = 66;
-    const rawMode = String(row.paymentMode ?? "").trim().toUpperCase();
-    const mode = rawMode === "CASH" ? "CASH" : rawMode ? "ONLINE" : "";
-    const total = money(row.total);
-    grandTotal = Math.round((grandTotal + total) * 100) / 100;
-    if (mode === "CASH") cashTotal = Math.round((cashTotal + total) * 100) / 100;
-    if (mode === "ONLINE") onlineTotal = Math.round((onlineTotal + total) * 100) / 100;
-
-    const values: Array<string | number> = [
-      index + 1,
-      row.stCode,
-      row.name,
-      row.course,
-      row.mrNo,
-      dashDate(row.paymentDateKey),
-      mode,
-      money(row.admissionFee),
-      money(row.installmentFee),
-      othersCell(row.otherFees),
-      total,
-    ];
-    values.forEach((entry, columnIndex) => {
-      const cell = line.getCell(columnIndex + 1);
-      cell.value = entry;
-      cell.font = { name: FONT, size: 10.5 };
-      cell.border = { ...ALL_BORDERS };
-      cell.alignment = {
-        horizontal: "center",
-        vertical: "middle",
-        wrapText: columnIndex === 9,
-      };
-      if (typeof entry === "number") cell.numFmt = "#,##0.00";
-      if (columnIndex === 1 || columnIndex === 4) cell.numFmt = "@";
-    });
-  });
-
-  const lastDataRow = rows.length + 2;
-
-  const totalRow = sheet.getRow(lastDataRow + 1);
-  totalRow.height = 20;
-  const totalLabel = totalRow.getCell(10);
-  totalLabel.value = "Total-";
-  totalLabel.font = { name: FONT, size: 11, bold: true };
-  totalLabel.alignment = { horizontal: "center", vertical: "middle" };
-  totalLabel.border = { ...ALL_BORDERS };
-  const totalValue = totalRow.getCell(11);
-  totalValue.value = rows.length
-    ? { formula: `SUM(K3:K${lastDataRow})`, result: grandTotal }
-    : 0;
-  totalValue.font = { name: FONT, size: 11 };
-  totalValue.alignment = { horizontal: "right", vertical: "middle" };
-  totalValue.border = { ...ALL_BORDERS };
-  totalValue.numFmt = "#,##0.00";
-
-  const summary = [
-    { line: lastDataRow + 2, label: "CASH PAYMENT-", mode: "CASH", result: cashTotal },
-    { line: lastDataRow + 3, label: "ONLINE PAYMENT-", mode: "ONLINE", result: onlineTotal },
-  ];
-  for (const item of summary) {
-    const row = sheet.getRow(item.line);
-    row.height = 20;
-    const name = row.getCell(6);
-    name.value = item.label;
-    name.font = { name: FONT, size: 11, bold: true };
-    name.alignment = { horizontal: "left", vertical: "middle" };
-    name.border = { ...ALL_BORDERS };
-    const amount = row.getCell(7);
-    amount.value = rows.length
-      ? {
-          formula: `SUMIF(G3:G${lastDataRow},"${item.mode}",K3:K${lastDataRow})`,
-          result: item.result,
-        }
-      : 0;
-    amount.font = { name: FONT, size: 11, bold: true };
-    amount.alignment = { horizontal: "right", vertical: "middle" };
-    amount.border = { ...ALL_BORDERS };
-    amount.numFmt = "#,##0.00";
-  }
-
-  setWidths(sheet, [
-    7,
-    longest(rows.map((row) => row.stCode), 10),
-    longest(rows.map((row) => row.name), 18, 3),
-    longest(rows.map((row) => row.course), 13, 3),
-    longest(rows.map((row) => row.mrNo), 10),
-    longest(["Date of Payment", ...rows.map((row) => dashDate(row.paymentDateKey))], 18),
-    longest(["Mode of payment"], 18),
-    longest(["Admission Fees", ...rows.map((row) => money(row.admissionFee).toFixed(2))], 16),
-    longest(["Installment"], 13),
-    42,
-    longest(["Total", ...rows.map((row) => money(row.total).toFixed(2))], 12),
-  ]);
-  // Column J must stay wide enough for the wrapped Others lines, and column F
-  // for the CASH/ONLINE summary labels.
-  sheet.getColumn(10).width = 42;
-  sheet.getColumn(6).width = Math.max(18, sheet.getColumn(6).width ?? 0);
-  setPrintSetup(sheet, "K", lastDataRow + 3);
-  return sheet;
-}
-
+/**
+ * Both the Dashboard ("Export Payments" / "Export Both") and the fee-entry
+ * screen go through the same Student Payment List sheet, so layouts, Others
+ * labels, transaction IDs and the synopsis never drift apart.
+ */
 export function buildDashboardWorkbook(input: {
   type: DashboardExportType;
   range: ExportRange;
   admissions: AdmissionExportRow[];
-  payments: PaymentExportRow[];
+  payments: PaymentListRow[];
 }): ExcelJS.Workbook {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "RCLD ISLAMPUR ERP";
   workbook.created = new Date();
+  workbook.calcProperties.fullCalcOnLoad = true;
   if (input.type === "admissions" || input.type === "both") {
     buildAdmissionSheet(workbook, input.admissions, input.range);
   }
   if (input.type === "payments" || input.type === "both") {
-    buildPaymentSheet(workbook, input.payments, input.range);
+    appendPaymentListSheet(workbook, {
+      rows: input.payments,
+      rangeLabel: rangeHeading(input.range),
+    });
   }
   return workbook;
 }

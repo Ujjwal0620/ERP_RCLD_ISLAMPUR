@@ -485,13 +485,13 @@ export default async function DashboardPage({
           <small>Complete profile + mapped fees + photo</small>
         </article>
       </div>
-
+{/* 
       <DashboardRangePanel
         from={detailFrom}
         to={detailTo}
         admissions={rangeAdmissionRows}
         payments={rangePaymentRows}
-      />
+      /> */}
 
       <div className="dashboard-charts">
         <article className="erp-card">

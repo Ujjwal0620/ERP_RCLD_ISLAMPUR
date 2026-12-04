@@ -3,21 +3,18 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { formatDate, formatINR } from "@/lib/format";
+import { formatDate } from "@/lib/format";
 
-export type OrphanRow = { stCode: string; name: string; course: string; paymentCount: number; total: number; firstPayment: string | null; lastPayment: string | null };
 export type StudentAuditRow = { stCode: string; name: string; course: string; admissionDate: string | null; phone: string; missingFields: string[]; dataIssues: string[]; fatherName: string; address: string; qualification: string; formNo: string; gender: string; dob: string | null };
 export type ConflictRow = { id: string; stCode: string; rowNumber: number; primaryName: string; conflictingName: string; fileName: string; kind: string };
 
 type AuditProps = {
-  initialTab: string;
-  orphans: OrphanRow[];
   noFees: StudentAuditRow[];
   incomplete: StudentAuditRow[];
   conflicts: ConflictRow[];
 };
 
-type AuditKind = "orphans" | "nofees" | "incomplete" | "conflicts";
+type AuditKind = "nofees" | "incomplete" | "conflicts";
 
 const PAGE_SIZE = 20;
 
@@ -48,25 +45,24 @@ function AuditPagination({ total, page, onChange }: { total: number; page: numbe
   </div>;
 }
 
-export default function DashboardAuditClient({ orphans, noFees, incomplete, conflicts }: AuditProps) {
+export default function DashboardAuditClient({ noFees, incomplete, conflicts }: AuditProps) {
   const router = useRouter();
   const [search, setSearch] = useState("");
   const [drawer, setDrawer] = useState<{ kind: string; stCode: string; row: StudentAuditRow | ConflictRow | null } | null>(null);
   const [form, setForm] = useState<Record<string, string>>({});
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const [pages, setPages] = useState<Record<AuditKind, number>>({ orphans: 1, nofees: 1, incomplete: 1, conflicts: 1 });
+  const [pages, setPages] = useState<Record<AuditKind, number>>({ nofees: 1, incomplete: 1, conflicts: 1 });
 
   const filtered = useMemo(() => {
     const term = search.toLowerCase();
     const match = (values: unknown[]) => values.some((value) => String(value ?? "").toLowerCase().includes(term));
     return {
-      orphans: orphans.filter((row) => match([row.stCode, row.name, row.course])),
       nofees: noFees.filter((row) => match([row.stCode, row.name, row.course, row.phone])),
       incomplete: incomplete.filter((row) => match([row.stCode, row.name, row.missingFields.join(" "), row.dataIssues.join(" ")])),
       conflicts: conflicts.filter((row) => match([row.stCode, row.primaryName, row.conflictingName, row.fileName]))
     };
-  }, [search, orphans, noFees, incomplete, conflicts]);
+  }, [search, noFees, incomplete, conflicts]);
 
   const pageOf = (kind: AuditKind) => pages[kind] || 1;
   const rowsOf = <T,>(kind: AuditKind, rows: T[]) => {
@@ -102,22 +98,13 @@ export default function DashboardAuditClient({ orphans, noFees, incomplete, conf
   }
 
   return <div className="audit-cards">
-    <div className="audit-cards-head"><div><h2>Data Health &amp; Unmapped Audit</h2><p>Separate actionable reconciliation cards with styled Excel exports.</p></div><button type="button" className="secondary-action" onClick={() => void exportExcel("all")}>Export Full Excel Report</button></div>
-    <label className="audit-search"><span>Search audit rows</span><input value={search} placeholder="St_Code, name, course or issue" onChange={event => { setSearch(event.target.value); setPages({ orphans: 1, nofees: 1, incomplete: 1, conflicts: 1 }); }} /></label>
+    <div className="audit-cards-head"><div><h2>Data Health Audit</h2><p>Separate actionable reconciliation cards with styled Excel exports.</p></div><button type="button" className="secondary-action" onClick={() => void exportExcel("all")}>Export Full Excel Report</button></div>
+    <label className="audit-search"><span>Search audit rows</span><input value={search} placeholder="Registration no., name, course or issue" onChange={event => { setSearch(event.target.value); setPages({ nofees: 1, incomplete: 1, conflicts: 1 }); }} /></label>
     {message && <p className={message.includes("failed") || message.includes("FAILED") || message.includes("EXISTS") || message.includes("IN_USE") ? "form-error" : "toast-message"}>{message}</p>}
 
     <article className="erp-card audit-card">
-      <div className="erp-card-head"><div><h3>Unmapped Fees</h3><p>{filtered.orphans.length} groups from the fee sheet without a mapped profile.</p></div><button type="button" className="secondary-action" onClick={() => void exportExcel("orphans")}>Export to Excel</button></div>
-      <div className="panel-scroll"><table className="student-table compact-table"><thead><tr><th>St_Code</th><th>Name from fee sheet</th><th>Course</th><th>Receipts</th><th>Total paid</th><th>Action</th></tr></thead><tbody>{rowsOf("orphans", filtered.orphans).map((row) => <tr key={row.stCode}>
-        <td className="tabular-nums"><span className="code-badge">{row.stCode}</span></td><td>{row.name || "—"}</td><td>{row.course || "—"}</td><td className="tabular-nums">{row.paymentCount}</td><td className="tabular-nums">{formatINR(row.total)}</td>
-        <td><button type="button" className="table-link" onClick={() => request("/api/admin/audit/create-student", { stCode: row.stCode, name: row.name, course: row.course }, `Profile created and ${row.paymentCount} fee(s) linked`)}>Create Student Profile</button></td>
-      </tr>)}</tbody></table>{!filtered.orphans.length && <p className="empty-copy">No orphan fee records.</p>}</div>
-      <AuditPagination total={filtered.orphans.length} page={pageOf("orphans")} onChange={(page) => setPage("orphans", page)} />
-    </article>
-
-    <article className="erp-card audit-card">
       <div className="erp-card-head"><div><h3>Students With No Fees</h3><p>{filtered.nofees.length} profiles with no mapped payment.</p></div><button type="button" className="secondary-action" onClick={() => void exportExcel("nofees")}>Export to Excel</button></div>
-      <div className="panel-scroll"><table className="student-table compact-table"><thead><tr><th>St_Code</th><th>Name</th><th>Course</th><th>D_O_A</th><th>Phone</th><th>Action</th></tr></thead><tbody>{rowsOf("nofees", filtered.nofees).map((row) => <tr key={row.stCode}>
+      <div className="panel-scroll"><table className="student-table compact-table"><thead><tr><th>Registration No.</th><th>Name</th><th>Course</th><th>D_O_A</th><th>Phone</th><th>Action</th></tr></thead><tbody>{rowsOf("nofees", filtered.nofees).map((row) => <tr key={row.stCode}>
         <td className="tabular-nums"><span className="code-badge">{row.stCode}</span></td><td>{row.name}</td><td>{row.course || "—"}</td><td className="tabular-nums">{formatDate(row.admissionDate)}</td><td className="tabular-nums">{row.phone || "—"}</td>
         <td><Link className="table-link" href={`/dashboard/students/${encodeURIComponent(row.stCode)}?tab=fees`}>Open Profile / Add Fee</Link></td>
       </tr>)}</tbody></table>{!filtered.nofees.length && <p className="empty-copy">Every student has at least one mapped payment.</p>}</div>
@@ -126,7 +113,7 @@ export default function DashboardAuditClient({ orphans, noFees, incomplete, conf
 
     {/* <article className="erp-card audit-card">
       <div className="erp-card-head"><div><h3>Insufficient Student Data</h3><p>{filtered.incomplete.length} profiles with missing or invalid fields.</p></div><button type="button" className="secondary-action" onClick={() => void exportExcel("incomplete")}>Export to Excel</button></div>
-      <div className="panel-scroll"><table className="student-table compact-table"><thead><tr><th>St_Code</th><th>Name</th><th>Missing / invalid fields</th><th>D_O_A</th><th>Action</th></tr></thead><tbody>{rowsOf("incomplete", filtered.incomplete).map((row) => <tr key={row.stCode}>
+      <div className="panel-scroll"><table className="student-table compact-table"><thead><tr><th>Registration No.</th><th>Name</th><th>Missing / invalid fields</th><th>D_O_A</th><th>Action</th></tr></thead><tbody>{rowsOf("incomplete", filtered.incomplete).map((row) => <tr key={row.stCode}>
         <td className="tabular-nums"><span className="code-badge">{row.stCode}</span></td><td>{row.name}</td>
         <td>{row.missingFields.map((field: string) => <span key={field} className="status-pill warn">{field}</span>)}{row.dataIssues.map((issue: string) => <span key={issue} className="status-pill bad">{issue}</span>)}</td>
         <td className="tabular-nums">{formatDate(row.admissionDate)}</td>
@@ -136,11 +123,11 @@ export default function DashboardAuditClient({ orphans, noFees, incomplete, conf
     </article> */}
 
     <article className="erp-card audit-card">
-      <div className="erp-card-head"><div><h3>Duplicate St_Code Conflicts</h3><p>{filtered.conflicts.length} source conflicts awaiting correction.</p></div><button type="button" className="secondary-action" onClick={() => void exportExcel("conflicts")}>Export to Excel</button></div>
+      <div className="erp-card-head"><div><h3>Duplicate Registration No. Conflicts</h3><p>{filtered.conflicts.length} source conflicts awaiting correction.</p></div><button type="button" className="secondary-action" onClick={() => void exportExcel("conflicts")}>Export to Excel</button></div>
       <div className="notice-panel known-conflicts"><b>Known source-data issue in Admission List 01.04.2025 to 17.11.2026</b><p>Three pairs of different students accidentally share a registration number. Assign distinct codes to keep all 3,225 real individuals separated cleanly:</p><ul>{KNOWN_CONFLICTS.map((item) => <li key={item}>{item}</li>)}</ul></div>
-      <div className="panel-scroll"><table className="student-table compact-table"><thead><tr><th>St_Code</th><th>Student A</th><th>Student B</th><th>Source row</th><th>File</th><th>Action</th></tr></thead><tbody>{rowsOf("conflicts", filtered.conflicts).map((row) => <tr key={row.id}>
+      <div className="panel-scroll"><table className="student-table compact-table"><thead><tr><th>Registration No.</th><th>Student A</th><th>Student B</th><th>Source row</th><th>File</th><th>Action</th></tr></thead><tbody>{rowsOf("conflicts", filtered.conflicts).map((row) => <tr key={row.id}>
         <td className="tabular-nums"><span className="code-badge">{row.stCode}</span></td><td>{row.primaryName || "—"}</td><td>{row.conflictingName || "—"}</td><td className="tabular-nums">{row.rowNumber || "—"}</td><td>{row.fileName || "—"}</td>
-        <td><button type="button" className="table-link" onClick={() => openDrawer("conflict", row.stCode, row)}>Assign corrected St_Code</button></td>
+        <td><button type="button" className="table-link" onClick={() => openDrawer("conflict", row.stCode, row)}>Assign corrected registration no.</button></td>
       </tr>)}</tbody></table>{!filtered.conflicts.length && <p className="empty-copy">No open duplicate conflicts detected.</p>}</div>
       <AuditPagination total={filtered.conflicts.length} page={pageOf("conflicts")} onChange={(page) => setPage("conflicts", page)} />
     </article>
@@ -148,7 +135,7 @@ export default function DashboardAuditClient({ orphans, noFees, incomplete, conf
     {drawer && <div className="id-modal-backdrop"><div className="id-modal audit-drawer"><div className="erp-card-head"><h3>{drawer.kind === "quickfix" ? `Quick edit ${drawer.stCode}` : `Resolve ${drawer.stCode}`}</h3><button type="button" className="id-modal-close" onClick={() => setDrawer(null)}>×</button></div>
       {drawer.kind === "quickfix" ? <div className="student-form-grid">
         {["fatherName", "address", "qualification", "formNo", "gender", "phones", "dob"].map((field) => <label key={field} className="student-filter-field"><span>{field}</span><input value={form[field] ?? ""} type={field === "dob" ? "date" : "text"} onChange={(event) => setForm({ ...form, [field]: event.target.value })} /></label>)}
-      </div> : <label className="student-filter-field"><span>New distinct St_Code</span><input value={form.newStCode ?? ""} placeholder="e.g. 19150A" onChange={(event) => setForm({ ...form, newStCode: event.target.value })} /></label>}
+      </div> : <label className="student-filter-field"><span>New distinct registration no.</span><input value={form.newStCode ?? ""} placeholder="e.g. 19150A" onChange={(event) => setForm({ ...form, newStCode: event.target.value })} /></label>}
       <div className="form-actions">{drawer.kind === "quickfix"
         ? <button type="button" className="primary-action" disabled={busy} onClick={() => request(`/api/admin/students/${encodeURIComponent(drawer.stCode)}/quick-fix`, form, "Profile updated")}>Save changes</button>
         : <button type="button" className="primary-action" disabled={busy} onClick={() => request("/api/admin/audit/assign-code", { conflictId: (drawer.row as ConflictRow)?.id, newStCode: form.newStCode }, "Conflict resolved")}>Assign code</button>}

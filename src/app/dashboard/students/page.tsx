@@ -9,7 +9,7 @@ import {
 } from "@/lib/id-card-data";
 import { formatDate, formatINR, formatNumber } from "@/lib/format";
 import { endOfIstDayExclusive, startOfIstDay } from "@/lib/ist-date";
-import { normalizeStCode } from "@/lib/import/canonical";
+import { firstStCode } from "@/lib/import/canonical";
 import IdCardModalButton from "@/components/id-card/IdCardModalButton";
 import RegistrationPrintButton from "@/components/students/RegistrationPrintButton";
 import Student from "@/models/Student";
@@ -279,11 +279,16 @@ export default async function StudentsPage({
 
   const rows = students.map((student, index) => {
     const raw = plainStudents[index];
-    const stCode = normalizeStCode(
-      raw?.stCode ?? raw?.normalizedStCode ?? student.regnNo ?? "",
+    const identifierCodes = codesByStudent.get(student.id) ?? [];
+    const stCode = firstStCode(
+      raw?.stCode,
+      raw?.normalizedStCode,
+      raw?.studentNumber,
+      student.regnNo,
+      identifierCodes[0],
     );
-    const codes = codesByStudent.get(student.id)?.length
-      ? codesByStudent.get(student.id)!
+    const codes = identifierCodes.length
+      ? identifierCodes
       : [stCode, student.studentNumber].filter(Boolean);
     return {
       ...student,
@@ -522,7 +527,7 @@ export default async function StudentsPage({
                       <b>{student.cleanName}</b>
                       <small>
                         <span className="code-badge">
-                          {student.stCode || "—"}
+                          {student.stCode || student.codes[0] || "—"}
                         </span>
                         {student.formNo ? ` · Form ${student.formNo}` : ""}
                       </small>
@@ -559,7 +564,9 @@ export default async function StudentsPage({
                         <Link
                           href={
                             "/dashboard/students/" +
-                            (student.stCode || student.id)
+                            (student.stCode ||
+                              student.codes[0] ||
+                              student.id)
                           }
                           className="table-link"
                         >

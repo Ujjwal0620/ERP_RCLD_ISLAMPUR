@@ -109,9 +109,9 @@ export default function RegisterStudentPage() {
       const response = await fetch("/api/students", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload()) });
       const data = await response.json();
       if (!response.ok) throw new Error(text(data.error) || "Unable to register the student.");
-      const created = payload();
-      printStudentForm(toPrintableStudent({ ...created, _id: data.id }, null, text(form.regnNo), text(form.photoUrl)));
-      router.push(`/dashboard/students/${data.id}`);
+      // Print from the dedicated page instead of calling window.open after an
+      // await: browsers treat that as a popup and silently block the form.
+      router.push(`/dashboard/students/${data.id}/registration-print`);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unable to register the student.");
     } finally {

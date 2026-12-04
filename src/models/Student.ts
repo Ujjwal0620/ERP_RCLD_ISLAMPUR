@@ -119,6 +119,7 @@ const schema = new Schema({
   archived: { type: Boolean, default: false, index: true },
   stCode: { type: String, default: "" },
   currentStCode: { type: String, default: "" },
+  regnNo: { type: String, default: "" },
   idCardNumber: { type: String, default: null, index: true, sparse: true },
   idCardNo: { type: String, default: "" },
   idCardSerial: { type: Number, default: 0 },

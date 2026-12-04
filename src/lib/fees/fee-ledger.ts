@@ -216,10 +216,9 @@ export function normalizeOtherFees(input: unknown): OtherFees {
 
 export function normalizePaymentMode(value: unknown): string {
   const raw = String(value ?? "").trim();
-  if (!raw) return "UNKNOWN";
+  if (!raw) return "ONLINE";
   if (/cash/i.test(raw)) return "CASH";
-  if (/bank|upi|card|cheque|check|draft|dd|neft|imps|rtgs|online|transfer/i.test(raw)) return "BANK";
-  return "UNKNOWN";
+  return "ONLINE";
 }
 
 export function normalizeFeeSettings(input?: FeeSettingsInput | null): NormalizedFeeSettings {
@@ -448,7 +447,7 @@ export function buildFeePaymentFields(input: {
     amtPaid: amountPaid,
     totalAmount: amountPaid,
     paymentDateKey,
-    paymentMode: String(input.paymentMode ?? "").trim(),
+    paymentMode: normalizePaymentMode(input.paymentMode),
     financialYear: paymentDateKey ? financialYearForIstDate(paymentDateKey) : "",
     feeBucket: hasMain && hasOther ? "MIXED" : hasOther ? "INSTITUTE_EXTRA" : "COURSE_FEE",
     items: normalized.items,

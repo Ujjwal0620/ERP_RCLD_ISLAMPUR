@@ -218,16 +218,17 @@ export function buildPaymentSheet(
 
   let grandTotal = 0;
   let cashTotal = 0;
-  let bankTotal = 0;
+  let onlineTotal = 0;
 
   rows.forEach((row, index) => {
     const line = sheet.getRow(index + 3);
     line.height = 66;
-    const mode = row.paymentMode === "CASH" ? "CASH" : row.paymentMode ? "BANK" : "";
+    const rawMode = String(row.paymentMode ?? "").trim().toUpperCase();
+    const mode = rawMode === "CASH" ? "CASH" : rawMode ? "ONLINE" : "";
     const total = money(row.total);
     grandTotal = Math.round((grandTotal + total) * 100) / 100;
     if (mode === "CASH") cashTotal = Math.round((cashTotal + total) * 100) / 100;
-    if (mode === "BANK") bankTotal = Math.round((bankTotal + total) * 100) / 100;
+    if (mode === "ONLINE") onlineTotal = Math.round((onlineTotal + total) * 100) / 100;
 
     const values: Array<string | number> = [
       index + 1,
@@ -277,7 +278,7 @@ export function buildPaymentSheet(
 
   const summary = [
     { line: lastDataRow + 2, label: "CASH PAYMENT-", mode: "CASH", result: cashTotal },
-    { line: lastDataRow + 3, label: "BANK PAYMENT-", mode: "BANK", result: bankTotal },
+    { line: lastDataRow + 3, label: "ONLINE PAYMENT-", mode: "ONLINE", result: onlineTotal },
   ];
   for (const item of summary) {
     const row = sheet.getRow(item.line);
@@ -314,7 +315,7 @@ export function buildPaymentSheet(
     longest(["Total", ...rows.map((row) => money(row.total).toFixed(2))], 12),
   ]);
   // Column J must stay wide enough for the wrapped Others lines, and column F
-  // for the CASH/BANK summary labels.
+  // for the CASH/ONLINE summary labels.
   sheet.getColumn(10).width = 42;
   sheet.getColumn(6).width = Math.max(18, sheet.getColumn(6).width ?? 0);
   setPrintSetup(sheet, "K", lastDataRow + 3);

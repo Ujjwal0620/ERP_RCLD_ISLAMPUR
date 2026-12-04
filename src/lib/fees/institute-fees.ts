@@ -18,7 +18,7 @@ export type InstituteCollection = {
   others: Record<OtherFeeKey, number>;
   othersTotal: number;
   cash: number;
-  bank: number;
+  online: number;
   unknownMode: number;
   total: number;
   receipts: number;
@@ -140,7 +140,7 @@ export async function loadInstituteFeeSnapshot(options?: {
     },
     othersTotal: 0,
     cash: 0,
-    bank: 0,
+    online: 0,
     unknownMode: 0,
     total: 0,
     receipts: 0,
@@ -192,7 +192,7 @@ export async function loadInstituteFeeSnapshot(options?: {
       collection.total += receipt.total;
       collection.receipts += 1;
       if (receipt.paymentMode === "CASH") collection.cash += receipt.total;
-      else if (receipt.paymentMode === "BANK") collection.bank += receipt.total;
+      else if (receipt.paymentMode === "ONLINE") collection.online += receipt.total;
       else collection.unknownMode += receipt.total;
     }
 
@@ -232,7 +232,7 @@ export async function loadInstituteFeeSnapshot(options?: {
   for (const head of OTHER_FEE_HEADS) collection.others[head.key] = round(collection.others[head.key]);
   collection.othersTotal = round(collection.othersTotal);
   collection.cash = round(collection.cash);
-  collection.bank = round(collection.bank);
+  collection.online = round(collection.online);
   collection.unknownMode = round(collection.unknownMode);
   collection.total = round(collection.total);
   dues.courseFeeDue = round(dues.courseFeeDue);

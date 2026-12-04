@@ -11,15 +11,43 @@ type Props = {
   photoVersion?: number;
 };
 
-export default function StudentProfileHero({ studentId, student, enrollment = null, identifierCode = "", photoUrl = "", photoVersion = 0 }: Props) {
-  const name = text(student.applicantName || student.fullName || student.name) || "Name not recorded";
-  return <div className="content-card profile-hero">
-    <StudentPhotoUploader studentId={studentId} name={name} photoUrl={photoUrl} photoVersion={photoVersion} compact />
-    <div className="profile-hero-copy">
-      <span className="eyebrow">STUDENT PROFILE</span>
-      <h2>{name}</h2>
-      <p>{text(student.courseName || student.course) || "Course not assigned"} · {identifierCode || text(student.regnNo || student.studentNumber) || "No identifier"}</p>
+export default function StudentProfileHero({
+  studentId,
+  student,
+  enrollment = null,
+  identifierCode = "",
+  photoUrl = "",
+  photoVersion = 0,
+}: Props) {
+  const name =
+    text(student.applicantName || student.fullName || student.name) ||
+    "Name not recorded";
+  return (
+    <div className="content-card profile-hero">
+      <StudentPhotoUploader
+        studentId={studentId}
+        name={name}
+        photoUrl={photoUrl}
+        photoVersion={photoVersion}
+        compact
+      />
+      <div className="profile-hero-copy">
+        <span className="eyebrow">STUDENT PROFILE</span>
+        <h2>{name}</h2>
+        <p>
+          {text(student.courseName || student.course) || "Course not assigned"}{" "}
+          ·{" "}
+          {identifierCode ||
+            text(student.regnNo || student.studentNumber) ||
+            "No identifier"}
+        </p>
+      </div>
+      <RegistrationPrintButton
+        student={student}
+        enrollment={enrollment}
+        identifierCode={identifierCode}
+        photoUrl={photoUrl}
+      />
     </div>
-    <RegistrationPrintButton student={student} enrollment={enrollment} identifierCode={identifierCode} photoUrl={photoUrl} />
-  </div>;
+  );
 }

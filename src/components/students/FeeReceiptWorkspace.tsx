@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Printer, Save, Search, Wand2 } from "lucide-react";
+import { Download, Printer, Save, Search } from "lucide-react";
 import FeeReceiptSheet, { type FeeReceiptData, type FeeReceiptBreakup } from "@/components/students/FeeReceiptSheet";
 import { formatINR } from "@/lib/format";
 
@@ -19,16 +19,6 @@ type OtherFeeKey =
 
 type OtherFees = Record<OtherFeeKey, number>;
 
-type LateFineMonth = {
-  monthKey: string;
-  label: string;
-  amount: number;
-  waived: number;
-  paid: number;
-  due: number;
-  status: "Paid" | "Waived" | "Unpaid";
-};
-
 type LedgerResponse = {
   ok?: boolean;
   error?: string;
@@ -37,7 +27,6 @@ type LedgerResponse = {
   ledger?: {
     course: { total: number; payable: number; paid: number; due: number; admissionFeePaid: number; installmentFeePaid: number };
     others: Array<{ key: OtherFeeKey; label: string; assessed: number; waived: number; paid: number; due: number }>;
-    lateFine: { months: LateFineMonth[]; totalDue: number; unpaidMonths: number };
   };
 };
 
@@ -132,6 +121,7 @@ export default function FeeReceiptWorkspace({ initialStCode = "", initialName = 
   const [installmentMonth, setInstallmentMonth] = useState("");
   const [paymentMode, setPaymentMode] = useState("CASH");
   const [referenceNumber, setReferenceNumber] = useState("");
+  const [transactionId, setTransactionId] = useState("");
   const [note, setNote] = useState("");
   const [admissionFee, setAdmissionFee] = useState(0);
   const [installmentFee, setInstallmentFee] = useState(0);
@@ -145,7 +135,6 @@ export default function FeeReceiptWorkspace({ initialStCode = "", initialName = 
     kits: false,
     certificateCorrection: false,
   });
-  const [selectedMonths, setSelectedMonths] = useState<string[]>([]);
   const [ledger, setLedger] = useState<LedgerResponse>({});
   const [totals, setTotals] = useState({ totalFee: initialTotalFee, dueAmount: initialDueAmount });
   const [saved, setSaved] = useState(false);
@@ -157,8 +146,7 @@ export default function FeeReceiptWorkspace({ initialStCode = "", initialName = 
   const grandTotal = mainTotal + othersTotal;
   const courseDue = Number(ledger.ledger?.course.due ?? initialDueAmount ?? 0);
   const dueAfter = Math.max(0, courseDue - mainTotal);
-  const pendingMonths = (ledger.ledger?.lateFine.months ?? []).filter((month) => month.status === "Unpaid" && month.due > 0);
-  const settings = ledger.settings ?? { lateFineAmountPerMonth: 50, lateFineCutoffDay: 10 };
+  const settings = ledger.settings ?? { lateFineAmountPerMonth: 50, lateFineCutoffDay: 11 };
 
   const loadLedger = useCallback(async (stCode: string) => {
     if (!stCode) return;
@@ -193,7 +181,6 @@ export default function FeeReceiptWorkspace({ initialStCode = "", initialName = 
       kits: false,
       certificateCorrection: false,
     });
-    setSelectedMonths([]);
     setSaved(false);
   }
 
@@ -222,57 +209,19 @@ export default function FeeReceiptWorkspace({ initialStCode = "", initialName = 
     setOtherEnabled((current) => ({ ...current, [key]: enabled }));
     if (!enabled) {
       setOtherFees((current) => ({ ...current, [key]: 0 }));
-      if (key === "lateFine") setSelectedMonths([]);
     } else {
       const due = ledger.ledger?.others.find((head) => head.key === key)?.due ?? 0;
-      if (key === "lateFine") {
-        if (pendingMonths.length) {
-          setSelectedMonths(pendingMonths.map((month) => month.monthKey));
-          setOtherFees((current) => ({ ...current, lateFine: pendingMonths.reduce((sum, month) => sum + month.due, 0) }));
-        }
-      } else if (due > 0) {
+      if (due > 0) {
         setOtherFees((current) => ({ ...current, [key]: due }));
       }
     }
     setSaved(false);
   }
 
-  function toggleMonth(monthKey: string) {
-    const month = pendingMonths.find((item) => item.monthKey === monthKey);
-    if (!month) return;
-    const next = selectedMonths.includes(monthKey)
-      ? selectedMonths.filter((item) => item !== monthKey)
-      : [...selectedMonths, monthKey];
-    setSelectedMonths(next);
-    const amount = pendingMonths.filter((item) => next.includes(item.monthKey)).reduce((sum, item) => sum + item.due, 0);
-    setOtherFees((current) => ({ ...current, lateFine: amount }));
-    setOtherEnabled((current) => ({ ...current, lateFine: next.length > 0 }));
-    setSaved(false);
-  }
-
-  function fillPendingDues() {
-    const nextEnabled = { ...otherEnabled };
-    const nextFees = { ...otherFees };
-    for (const head of ledger.ledger?.others ?? []) {
-      if (head.key === "lateFine") continue;
-      if (head.due > 0) {
-        nextEnabled[head.key] = true;
-        nextFees[head.key] = head.due;
-      }
-    }
-    if (pendingMonths.length) {
-      nextEnabled.lateFine = true;
-      nextFees.lateFine = pendingMonths.reduce((sum, month) => sum + month.due, 0);
-      setSelectedMonths(pendingMonths.map((month) => month.monthKey));
-    }
-    setOtherEnabled(nextEnabled);
-    setOtherFees(nextFees);
-    setSaved(false);
-  }
-
   async function save() {
     if (!selected) { setMessage("SELECT_STUDENT"); return; }
     if (grandTotal <= 0) { setMessage("Enter a Main or Others fee amount before saving."); return; }
+    if (paymentMode === "ONLINE" && !transactionId.trim()) { setMessage("Transaction ID / UTR is required for online payments."); return; }
     setBusy(true);
     setMessage("");
     try {
@@ -288,11 +237,11 @@ export default function FeeReceiptWorkspace({ initialStCode = "", initialName = 
           installmentMonth,
           paymentMode,
           referenceNumber,
+          transactionId: paymentMode === "ONLINE" ? transactionId : "",
           note,
           admissionFee: Number(admissionFee || 0),
           installmentFee: Number(installmentFee || 0),
           otherFees: Object.fromEntries(OTHER_HEADS.map((head) => [head.key, otherEnabled[head.key] ? Number(otherFees[head.key] || 0) : 0])),
-          lateFineMonthsPaid: otherEnabled.lateFine ? selectedMonths : [],
         }),
       });
       const data = await response.json().catch(() => ({})) as { ok?: boolean; error?: string; summary?: { due?: number; totalFee?: number; courseFee?: number } };
@@ -302,11 +251,50 @@ export default function FeeReceiptWorkspace({ initialStCode = "", initialName = 
         dueAmount: data.summary?.due ?? current.dueAmount,
       }));
       await loadLedger(selected.stCode);
+      resetPayment();
+      setReceiptNo("");
+      setTransactionId("");
       setSaved(true);
       setMessage("Receipt saved. Course balance and dues updated live.");
       router.refresh();
     } catch (caught) {
       setMessage(caught instanceof Error ? caught.message : "RECEIPT_SAVE_FAILED");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function exportPayments() {
+    setBusy(true);
+    try {
+      const params = new URLSearchParams();
+      params.set("from", paymentDate);
+      params.set("to", paymentDate);
+      if (selected?.stCode) params.set("q", selected.stCode);
+      if (course) params.set("course", course);
+      params.set("mode", paymentMode);
+
+      const response = await fetch(`/api/exports/payment-list?${params.toString()}`, {
+        headers: { accept: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
+      });
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => null)) as { error?: string } | null;
+        setMessage(payload?.error || "EXPORT_FAILED");
+        return;
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      const header = response.headers.get("content-disposition") ?? "";
+      const match = header.match(/filename="?([^";]+)"?/i);
+      link.download = match ? match[1] : `Student_Payment_List_${paymentDate.replace(/-/g, "-")}.xlsx`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      setMessage("EXPORT_FAILED");
     } finally {
       setBusy(false);
     }
@@ -335,19 +323,20 @@ export default function FeeReceiptWorkspace({ initialStCode = "", initialName = 
     installmentMonth,
     paymentMode,
     referenceNumber,
+    transactionId,
     note,
     totalFees: totals.totalFee,
     dueAmount: dueAfter,
-    courseFeeDue: courseDue,
     courseFeeDueAfter: dueAfter,
-    lateFineMonths: selectedMonths,
+    lateFinePerMonth: settings.lateFineAmountPerMonth,
+    fineStartDay: settings.lateFineCutoffDay,
   };
 
   return <div className="fee-entry-workspace">
     <div className="fee-entry-controls">
       <div className="erp-card">
-        <div className="erp-card-head"><div><h2>{profileMode ? "Fee Receipt" : "Fee Entry"}</h2><p>{profileMode ? "Student details are loaded from this profile. Enter receipt details and print." : "Search by name, Registration No. (St_Code), phone or form number."}</p></div></div>
-        {!profileMode && <div className="fee-search-row"><input value={query} placeholder="Type a name, St_Code, phone or form number" onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === "Enter") void search(); }} /><button type="button" className="secondary-action" onClick={() => void search()}><Search size={15} /> Find student</button></div>}
+        <div className="erp-card-head"><div><h2>{profileMode ? "Fee Receipt" : "Fee Entry"}</h2><p>{profileMode ? "Student details are loaded from this profile. Enter receipt details and print." : "Search by name, registration number, phone or form number."}</p></div></div>
+        {!profileMode && <div className="fee-search-row"><input value={query} placeholder="Type a name, registration number, phone or form number" onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === "Enter") void search(); }} /><button type="button" className="secondary-action" onClick={() => void search()}><Search size={15} /> Find student</button></div>}
         {!profileMode && results.length > 0 && <div className="fee-search-results">{results.map(result => <button type="button" key={result.stCode || result.name} onClick={() => choose(result)}><b>{result.name}</b><span>{result.stCode || "—"} · {result.course || "—"} · {result.phone || "—"}</span></button>)}</div>}
         {selected && <p className="toast-message">Selected: <b>{selected.name}</b> · {selected.stCode}{ledger.ledger ? ` · Course due ${formatINR(ledger.ledger.course.due)}` : ""}</p>}
         <div className="student-form-grid">
@@ -355,7 +344,7 @@ export default function FeeReceiptWorkspace({ initialStCode = "", initialName = 
           <label>Date of payment<input type="date" value={paymentDate} onChange={event => { setPaymentDate(event.target.value); setSaved(false); }} /></label>
           <label>Student name<input value={studentName} onChange={event => setStudentName(event.target.value)} /></label>
           <label>Course<input value={course} onChange={event => setCourse(event.target.value)} /></label>
-          <label>Payment mode<select value={paymentMode} onChange={event => { setPaymentMode(event.target.value); setSaved(false); }}><option value="CASH">CASH</option><option value="BANK">BANK</option></select></label>
+          <label>Payment mode<select value={paymentMode} onChange={event => { setPaymentMode(event.target.value); setSaved(false); }}><option value="CASH">CASH</option><option value="ONLINE">ONLINE</option></select></label>
           <label>Installment month (optional)<input value={installmentMonth} placeholder="e.g. May 2026" onChange={event => setInstallmentMonth(event.target.value)} /></label>
         </div>
 
@@ -372,17 +361,7 @@ export default function FeeReceiptWorkspace({ initialStCode = "", initialName = 
         </div>
 
         <div className="fee-entry-section">
-          <div className="fee-entry-section-head">
-            <h3>Others Fee <span className="status-pill warn">Never deducts from course fee</span></h3>
-            <button type="button" className="secondary-action" onClick={fillPendingDues} disabled={!selected}><Wand2 size={14} /> Fill pending dues</button>
-          </div>
-          {pendingMonths.length > 0 && <div className="late-fine-pills">
-            <span className="late-fine-pills-label">Pending late fine · ₹{settings.lateFineAmountPerMonth}/month after the {settings.lateFineCutoffDay}th</span>
-            {pendingMonths.map(month => <button type="button" key={month.monthKey} className={selectedMonths.includes(month.monthKey) ? "late-fine-pill active" : "late-fine-pill"} onClick={() => toggleMonth(month.monthKey)}>
-              {month.label}: {formatINR(month.due)}
-            </button>)}
-            <span className="late-fine-pills-total">Late fine due {formatINR(ledger.ledger?.lateFine.totalDue ?? 0)}</span>
-          </div>}
+          <h3>Others Fee <span className="status-pill warn">Never deducts from course fee</span></h3>
           <div className="others-fee-grid">
             {OTHER_HEADS.map(head => {
               const due = ledger.ledger?.others.find(item => item.key === head.key)?.due ?? 0;
@@ -396,6 +375,7 @@ export default function FeeReceiptWorkspace({ initialStCode = "", initialName = 
         </div>
 
         <div className="student-form-grid">
+          <label>Transaction ID / UTR<input value={transactionId} disabled={paymentMode !== "ONLINE"} placeholder={paymentMode === "ONLINE" ? "UPI / bank reference" : "Cash payment"} onChange={event => { setTransactionId(event.target.value); setSaved(false); }} /></label>
           <label>Reference<input value={referenceNumber} onChange={event => setReferenceNumber(event.target.value)} /></label>
           <label>Note / details<input value={note} onChange={event => setNote(event.target.value)} /></label>
         </div>
@@ -406,7 +386,7 @@ export default function FeeReceiptWorkspace({ initialStCode = "", initialName = 
           <div className="fee-summary-grand"><span>Grand Total Receipt Amount</span><b>{formatINR(grandTotal)}</b></div>
         </div>
         {message && <p className={/saved/i.test(message) ? "toast-message" : "form-error"}>{message}</p>}
-        <div className="form-actions"><button type="button" className="primary-action" disabled={busy} onClick={() => void save()}><Save size={15} /> {saved ? "Receipt saved" : "Save receipt"}</button><button type="button" className="secondary-action" onClick={printFeeReceipt}><Printer size={15} /> Print / Save as PDF</button></div>
+        <div className="form-actions"><button type="button" className="primary-action" disabled={busy} onClick={() => void save()}><Save size={15} /> {saved ? "Receipt saved" : "Save receipt"}</button><button type="button" className="secondary-action" onClick={printFeeReceipt}><Printer size={15} /> Print / Save as PDF</button><button type="button" className="secondary-action" disabled={busy} onClick={() => void exportPayments()}>{busy ? "Exporting…" : <><Download size={15} /> Export Excel</>}</button></div>
       </div>
     </div>
     <div className="fee-entry-preview"><span className="eyebrow">LIVE PREVIEW · FITS HALF A4 (198 × 140 mm)</span><FeeReceiptSheet data={receipt} /></div>

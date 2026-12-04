@@ -3,7 +3,7 @@ import { requirePermission } from "@/lib/auth";
 import { recalculateStudentFees } from "@/lib/import/fee-aggregate";
 import { normalizeStCode, parseSafeDate } from "@/lib/import/canonical";
 import { normalizeMrNo } from "@/lib/import/canonical-rows";
-import { buildFeePaymentFields } from "@/lib/fees/fee-ledger";
+import { buildFeePaymentFields, normalizePaymentMode } from "@/lib/fees/fee-ledger";
 import FeePayment from "@/models/FeePayment";
 import Student from "@/models/Student";
 
@@ -71,12 +71,24 @@ export async function POST(request: Request) {
           otherFees: fields.otherFees,
           otherFeesTotal: fields.otherFeesTotal,
           lateFinePaid: fields.lateFinePaid,
+          lateFineMonthsPaid: Array.isArray(body.lateFineMonthsPaid)
+            ? (body.lateFineMonthsPaid as unknown[])
+                .map((month) => String(month))
+                .filter((month) => /^\d{4}-\d{2}$/.test(month))
+            : [],
+          paidMonths: Array.isArray(body.paidMonths)
+            ? (body.paidMonths as unknown[])
+                .map((month) => String(month))
+                .filter((month) => /^\d{4}-\d{2}$/.test(month))
+            : [],
+          transactionId: String(body.transactionId ?? body.utr ?? "").trim(),
+          registrationFee: fields.otherFees.registrationFee,
           amtPaid: fields.amtPaid,
           totalAmount: fields.totalAmount,
           items: fields.items,
           breakup: fields.breakup,
           installmentMonth: String(body.installmentMonth ?? ""),
-          paymentMode: fields.paymentMode,
+          paymentMode: normalizePaymentMode(body.paymentMode),
           createdBy: actor.id
         }
       },

@@ -26,7 +26,7 @@ assert.equal(legacy.installmentFee, 500);
 assert.equal(legacy.mainFeeTotal, 500);
 assert.equal(legacy.otherFeesTotal, 0);
 assert.equal(legacy.amountPaid, 500);
-assert.equal(legacy.paymentMode, "UNKNOWN");
+assert.equal(legacy.paymentMode, "ONLINE");
 assert.equal(legacy.paymentDateKey, "2026-05-15");
 
 const legacyOther = normalizeFeePayment({
@@ -65,9 +65,9 @@ assert.equal(structured.financialYear, "2026-2027");
 assert.equal(structured.feeBucket, "MIXED");
 assert.equal(structured.items.length, 9);
 assert.equal(sumOtherFees(structured.otherFees), 490);
-assert.equal(normalizePaymentMode("Bank Transfer"), "BANK");
+assert.equal(normalizePaymentMode("Bank Transfer"), "ONLINE");
 assert.equal(normalizePaymentMode("Cash"), "CASH");
-assert.equal(normalizePaymentMode(""), "UNKNOWN");
+assert.equal(normalizePaymentMode(""), "ONLINE");
 
 const twoMonths = calculateLateFine({
   admissionDate: "2026-05-05",

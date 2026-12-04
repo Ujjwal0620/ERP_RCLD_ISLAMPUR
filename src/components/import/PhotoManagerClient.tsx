@@ -140,7 +140,7 @@ export default function PhotoManagerClient() {
             <div><span>Failed</span><strong>{summary.failed}</strong></div>
           </div>
           <table className="student-table">
-            <thead><tr><th>Preview</th><th>Filename</th><th>St_Code</th><th>Status</th><th>Action</th></tr></thead>
+            <thead><tr><th>Preview</th><th>Filename</th><th>Registration No.</th><th>Status</th><th>Action</th></tr></thead>
             <tbody>
               {results.map((result) => (
                 <tr key={`${result.filename}-${result.stCode ?? ""}`}>
@@ -150,7 +150,7 @@ export default function PhotoManagerClient() {
                   <td><span className={`status-pill ${result.status === "MATCHED" ? "ok" : result.status === "UNMATCHED" ? "warn" : "bad"}`}>{result.status}</span></td>
                   <td>{result.status !== "MATCHED" && (
                     <span className="inline-assign">
-                      <input value={assignCode[result.filename] ?? ""} placeholder="New St_Code" onChange={(event) => setAssignCode((current) => ({ ...current, [result.filename]: event.target.value }))} />
+                      <input value={assignCode[result.filename] ?? ""} placeholder="New registration no." onChange={(event) => setAssignCode((current) => ({ ...current, [result.filename]: event.target.value }))} />
                       <button type="button" className="secondary-action" onClick={() => void assign(result.filename)}>Assign</button>
                     </span>
                   )}</td>

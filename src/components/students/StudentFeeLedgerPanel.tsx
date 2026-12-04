@@ -42,8 +42,6 @@ export default function StudentFeeLedgerPanel({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [chargeForm, setChargeForm] = useState({ head: "labCharge", amount: "", note: "" });
-  const [waiveMonth, setWaiveMonth] = useState<string | null>(null);
-  const [waiveReason, setWaiveReason] = useState("");
 
   async function refresh() {
     const response = await fetch(`/api/students/${encodeURIComponent(stCode)}/fee-ledger`, { cache: "no-store" });
@@ -80,7 +78,17 @@ export default function StudentFeeLedgerPanel({
     }
   }
 
-  const hasWaivers = ledger.others.some((head) => head.waived > 0);
+  const otherHeads = ledger.others.filter((head) => head.key !== "lateFine");
+  const otherTotals = otherHeads.reduce(
+    (totals, head) => ({
+      assessed: totals.assessed + head.assessed,
+      waived: totals.waived + head.waived,
+      paid: totals.paid + head.paid,
+      due: totals.due + head.due,
+    }),
+    { assessed: 0, waived: 0, paid: 0, due: 0 },
+  );
+  const hasWaivers = otherHeads.some((head) => head.waived > 0);
 
   return <section className="fee-ledger-panel">
     <article className="erp-card">
@@ -100,47 +108,19 @@ export default function StudentFeeLedgerPanel({
 
     <article className="erp-card">
       <div className="erp-card-head">
-        <div><h2>Others Fee Breakup</h2><p>Assessed / paid / due for every charge head. These never reduce the course balance.</p></div>
+        <div><h2>Others Fee Breakup</h2><p>Assessed / paid / due for non-late-fine charges. These never reduce the course balance.</p></div>
         <span className="status-pill warn">Non-deductible</span>
       </div>
       <div className="student-table-wrap"><table className="student-table"><thead><tr><th>Fee head</th><th>Assessed</th><th>Paid</th>{hasWaivers && <th>Waived</th>}<th>Due</th></tr></thead><tbody>
-        {ledger.others.map((head) => <tr key={head.key}>
+        {otherHeads.map((head) => <tr key={head.key}>
           <td><b>{head.label}</b></td>
           <td className="tabular-nums">{formatINR(head.assessed)}</td>
           <td className="tabular-nums">{formatINR(head.paid)}</td>
           {hasWaivers && <td className="tabular-nums">{formatINR(head.waived)}</td>}
           <td className="tabular-nums">{head.due > 0 ? <b className="fee-due-amount">{formatINR(head.due)}</b> : <span className="status-pill ok">Clear</span>}</td>
         </tr>)}
-      </tbody><tfoot><tr><th>Totals</th><th className="tabular-nums">{formatINR(ledger.othersTotals.assessed)}</th><th className="tabular-nums">{formatINR(ledger.othersTotals.paid)}</th>{hasWaivers && <th className="tabular-nums">{formatINR(ledger.othersTotals.waived)}</th>}<th className="tabular-nums">{formatINR(ledger.othersTotals.due)}</th></tr></tfoot></table></div>
+      </tbody><tfoot><tr><th>Totals</th><th className="tabular-nums">{formatINR(otherTotals.assessed)}</th><th className="tabular-nums">{formatINR(otherTotals.paid)}</th>{hasWaivers && <th className="tabular-nums">{formatINR(otherTotals.waived)}</th>}<th className="tabular-nums">{formatINR(otherTotals.due)}</th></tr></tfoot></table></div>
       <p className="fee-summary-meta"><span>Late fine rule: ₹{settings.lateFineAmountPerMonth}/month after the {settings.lateFineCutoffDay}th of the month</span></p>
-    </article>
-
-    <article className="erp-card">
-      <div className="erp-card-head">
-        <div><h2>Month-wise Late Fine</h2><p>Oldest overdue month first. Waived months are excluded from the due.</p></div>
-        <span className={`status-pill ${ledger.lateFine.totalDue > 0 ? "bad" : "ok"}`}>{ledger.lateFine.unpaidMonths} unpaid month{ledger.lateFine.unpaidMonths === 1 ? "" : "s"}</span>
-      </div>
-      {ledger.lateFine.months.length === 0 ? <p className="empty-copy">No late fine assessed yet.</p> : <div className="late-fine-list">
-        {ledger.lateFine.months.map((month) => <div key={month.monthKey} className={`late-fine-item ${month.status.toLowerCase()}`}>
-          <span className="late-fine-month">{month.label}</span>
-          <b className="tabular-nums">{formatINR(month.amount)}</b>
-          <span className={`status-pill ${month.status === "Paid" ? "ok" : month.status === "Waived" ? "warn" : "bad"}`}>{month.status}</span>
-          {month.waived > 0 && <small>Waived {formatINR(month.waived)}</small>}
-          {canEdit && month.status === "Unpaid" && <button type="button" className="table-link" onClick={() => { setWaiveMonth(month.monthKey); setWaiveReason(""); }}>Waive</button>}
-          {canEdit && month.status === "Waived" && <button type="button" className="table-link" disabled={busy === month.monthKey} onClick={() => void action({ action: "unwaive", monthKey: month.monthKey }, month.monthKey)}>Remove waiver</button>}
-        </div>)}
-      </div>}
-      {waiveMonth && <div className="late-fine-waive-form">
-        <label>Reason for waiving {ledger.lateFine.months.find((month) => month.monthKey === waiveMonth)?.label}<input value={waiveReason} onChange={(event) => setWaiveReason(event.target.value)} placeholder="Approved by management" /></label>
-        <button type="button" className="primary-action" disabled={busy === waiveMonth || !waiveReason.trim()} onClick={() => { void action({ action: "waive", monthKey: waiveMonth, amount: settings.lateFineAmountPerMonth, reason: waiveReason.trim() }, waiveMonth); setWaiveMonth(null); }}>Confirm waiver</button>
-        <button type="button" className="secondary-action" onClick={() => setWaiveMonth(null)}>Cancel</button>
-      </div>}
-      <div className="fee-summary-grid">
-        <div><span>Assessed</span><strong className="tabular-nums">{formatINR(ledger.lateFine.totalAssessed)}</strong></div>
-        <div><span>Waived</span><strong className="tabular-nums">{formatINR(ledger.lateFine.totalWaived)}</strong></div>
-        <div><span>Paid</span><strong className="tabular-nums">{formatINR(ledger.lateFine.totalPaid)}</strong></div>
-        <div><span>Late fine due</span><strong className="tabular-nums">{formatINR(ledger.lateFine.totalDue)}</strong></div>
-      </div>
     </article>
 
     <article className="erp-card">

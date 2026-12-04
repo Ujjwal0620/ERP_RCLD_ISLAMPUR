@@ -4,6 +4,14 @@ import { requirePermission } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
 import { buildStudentFeeLedger, resolveOtherHeadKey } from "@/lib/fees/student-fee-ledger";
 import { normalizeFeeStCode } from "@/lib/fees/student-fee-summary";
+import { normalizeFeePayment } from "@/lib/fees/fee-ledger";
+import {
+  DEFAULT_FEE_CONFIG,
+  buildMonthlyPaymentStatus,
+  computeMonthlyKPIs,
+  getBillingMonths,
+  lateFineLedgerSection,
+} from "@/lib/feeCalculations";
 import { resolveCourseFee } from "@/lib/student-import/course-fee-rules";
 import Course from "@/models/Course";
 import FeeCharge from "@/models/FeeCharge";
@@ -30,11 +38,11 @@ async function findStudent(id: string) {
   }).lean();
 }
 
-async function masterTotalForCourse(course: string): Promise<number | null> {
+async function courseMasterFor(course: string) {
   if (!course) return null;
-  const master = await Course.findOne({ code: course.toUpperCase() }).select("totalFeePaise").lean();
-  if (!master || master.totalFeePaise == null) return null;
-  return Number(master.totalFeePaise) / 100;
+  return Course.findOne({ code: course.toUpperCase() })
+    .select("totalFeePaise durationMonths installmentAmountPaise labChargePaise registrationFeePaise")
+    .lean();
 }
 
 export async function GET(_request: Request, { params }: Params) {
@@ -47,7 +55,7 @@ export async function GET(_request: Request, { params }: Params) {
 
     const stCode = normalizeFeeStCode(student.stCode || student.normalizedStCode || student.studentNumber);
     const course = String(student.course || student.courseName || "");
-    const [payments, plan, settings, waivers, charges, masterTotal] = await Promise.all([
+    const [payments, plan, settings, waivers, charges, courseMaster] = await Promise.all([
       FeePayment.find({ $or: [{ normalizedStCode: stCode }, { stCode }, { studentId: student._id }] })
         .sort({ paymentDate: -1 })
         .lean(),
@@ -55,18 +63,85 @@ export async function GET(_request: Request, { params }: Params) {
       FeeSettings.findOne({ key: "default" }).lean(),
       FeeWaiver.find({ studentId: student._id }).lean(),
       FeeCharge.find({ studentId: student._id }).lean(),
-      masterTotalForCourse(course),
+      courseMasterFor(course),
     ]);
+    const masterTotal = courseMaster?.totalFeePaise != null ? Number(courseMaster.totalFeePaise) / 100 : null;
 
     const rule = resolveCourseFee(course, masterTotal);
     const courseFeeTotal =
       Number(plan?.courseFeeTotal ?? 0) ||
       Number(student.totalFee ?? student.fee ?? 0) ||
       rule.totalFee;
+    const admissionDate = student.admissionDate ?? student.dateOfAdmission ?? null;
+    const courseDurationMonths =
+      Number(courseMaster?.durationMonths ?? 0) ||
+      Number(plan?.installmentCount ?? 0) ||
+      12;
+    const monthlyInstallment =
+      Number(courseMaster?.installmentAmountPaise ?? 0) / 100 ||
+      Number(plan?.installmentAmount ?? 0) ||
+      DEFAULT_FEE_CONFIG.monthlyInstallment;
+    const monthlyLabCharge =
+      Number(courseMaster?.labChargePaise ?? 0) / 100 ||
+      DEFAULT_FEE_CONFIG.monthlyLabCharge;
+    const monthlyConfig = {
+      lateFinePerMonth: Number(settings?.lateFineAmountPerMonth ?? DEFAULT_FEE_CONFIG.lateFinePerMonth),
+      fineStartDay: Number(settings?.lateFineCutoffDay ?? DEFAULT_FEE_CONFIG.fineStartDay),
+      monthlyInstallment,
+      monthlyLabCharge,
+    };
+
+    const explicitPaidMonths = new Set<string>();
+    let legacyInstallmentPaid = 0;
+    let lateFinePaidFromReceipts = 0;
+    for (const payment of payments) {
+      const normalized = normalizeFeePayment(payment as never, {
+        legacyFallback: String(payment.source ?? "").toUpperCase().includes("IMPORT")
+          ? "installment"
+          : "other",
+      });
+      lateFinePaidFromReceipts += normalized.lateFinePaid;
+      const months = Array.isArray(payment.paidMonths)
+        ? payment.paidMonths.filter((month): month is string => /^\d{4}-\d{2}$/.test(String(month)))
+        : [];
+      if (months.length) {
+        for (const month of months) explicitPaidMonths.add(month);
+      } else {
+        legacyInstallmentPaid += normalized.installmentFee;
+      }
+    }
+    const paidMonths = Array.from(explicitPaidMonths);
+    // Legacy receipts never stored month keys. Allocate their recorded
+    // installment money FIFO across months that are not explicitly paid so
+    // older students still show sensible progress without double-crediting.
+    if (legacyInstallmentPaid > 0 && monthlyInstallment > 0) {
+      const billingMonths = getBillingMonths({
+        admissionDate,
+        courseDurationMonths,
+        evaluationDate: new Date(),
+        config: monthlyConfig,
+      });
+      let remaining = legacyInstallmentPaid;
+      for (const monthKey of billingMonths) {
+        if (paidMonths.includes(monthKey)) continue;
+        if (remaining + 0.5 < monthlyInstallment) break;
+        paidMonths.push(monthKey);
+        remaining -= monthlyInstallment;
+      }
+    }
+    const monthlyRows = buildMonthlyPaymentStatus({
+      admissionDate,
+      courseDurationMonths,
+      paidMonths,
+      evaluationDate: new Date(),
+      config: monthlyConfig,
+      lateFinePaid: lateFinePaidFromReceipts,
+    });
+    const monthlyKpis = computeMonthlyKPIs(monthlyRows);
     const ledger = buildStudentFeeLedger({
       courseFeeTotal,
       discount: plan?.discount ?? 0,
-      admissionDate: student.admissionDate ?? student.dateOfAdmission ?? null,
+      admissionDate,
       status: student.status ?? "",
       payments: payments as never,
       waivers: waivers.map((waiver) => ({
@@ -85,6 +160,11 @@ export async function GET(_request: Request, { params }: Params) {
         idCard: plan?.idCardFee ?? 0,
       },
       settings,
+      lateFineSection: lateFineLedgerSection(
+        monthlyRows,
+        monthlyKpis,
+        waivers.reduce((sum, waiver) => sum + Number(waiver.amount ?? 0), 0),
+      ),
     });
 
     return NextResponse.json({
@@ -97,8 +177,16 @@ export async function GET(_request: Request, { params }: Params) {
         admissionDate: student.admissionDate ?? student.dateOfAdmission ?? null,
       },
       settings: {
-        lateFineAmountPerMonth: settings?.lateFineAmountPerMonth ?? 50,
-        lateFineCutoffDay: settings?.lateFineCutoffDay ?? 10,
+        lateFineAmountPerMonth: monthlyConfig.lateFinePerMonth,
+        lateFineCutoffDay: monthlyConfig.fineStartDay,
+      },
+      monthly: {
+        rows: monthlyRows,
+        kpis: monthlyKpis,
+        paidMonths,
+        config: monthlyConfig,
+        startMonth: monthlyRows[0]?.monthKey ?? "",
+        courseDurationMonths,
       },
       waivers: waivers.map((waiver) => ({
         id: String(waiver._id),

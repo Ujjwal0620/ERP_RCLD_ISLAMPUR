@@ -24,11 +24,13 @@ export type FeeReceiptData = {
   installmentMonth: string;
   paymentMode: string;
   referenceNumber: string;
+  transactionId?: string;
   note: string;
   totalFees?: number;
   dueAmount?: number;
-  courseFeeDue?: number;
   courseFeeDueAfter?: number;
+  lateFinePerMonth?: number;
+  fineStartDay?: number;
   lateFineMonths?: string[];
 };
 
@@ -52,6 +54,8 @@ export default function FeeReceiptSheet({ data }: { data: FeeReceiptData }) {
   const otherTotal = otherRows.reduce((sum, [, amount]) => sum + Number(amount || 0), 0);
   const legacyOther = Number(data.breakup.other || 0);
   const total = mainTotal + otherTotal + legacyOther;
+  const mode = String(data.paymentMode ?? "").trim().toUpperCase() === "CASH" ? "CASH" : data.paymentMode ? "ONLINE" : "CASH";
+  const reference = data.transactionId || data.referenceNumber;
 
   return <article className="rcld-fee-sheet" id="rcld-fee-receipt-print">
     <header className="rcld-fee-head">
@@ -63,13 +67,13 @@ export default function FeeReceiptSheet({ data }: { data: FeeReceiptData }) {
     <div className="rcld-fee-main">
       <section className="rcld-fee-student">
         <div><span>Student Name</span><b>{data.studentName || "—"}</b></div>
-        <div><span>Registration No. (St_Code)</span><b>{data.stCode || "—"}</b></div>
+        <div><span>Registration No.</span><b>{data.stCode || "—"}</b></div>
         <div><span>Course</span><b>{data.course || "—"}</b></div>
         <div><span>Installment Month</span><b>{data.installmentMonth || "—"}</b></div>
         <div><span>Total Fees</span><b>{formatINR(data.totalFees || 0)}</b></div>
         <div><span>Course Fee Due After This Receipt</span><b>{formatINR(data.courseFeeDueAfter ?? data.dueAmount ?? 0)}</b></div>
       </section>
-      <section className="rcld-fee-amount"><span>Total Amount Received</span><b>{formatINR(total)}</b><small>Payment Mode: {data.paymentMode || "CASH"}</small></section>
+      <section className="rcld-fee-amount"><span>Total Amount Received</span><b>{formatINR(total)}</b><small>Payment Mode: {mode}</small></section>
     </div>
     <table className="rcld-fee-table"><thead><tr><th>Fee purpose</th><th>Details</th><th>Amount</th></tr></thead><tbody>
       <tr className="rcld-fee-group"><td colSpan={3}>MAIN COURSE FEE — deducted from course balance</td></tr>
@@ -80,7 +84,7 @@ export default function FeeReceiptSheet({ data }: { data: FeeReceiptData }) {
       {legacyOther > 0 && <tr><td>Other</td><td>{data.note || "Fee payment"}</td><td className="tabular-nums">{formatINR(legacyOther)}</td></tr>}
       <tr className="rcld-fee-subtotal"><td colSpan={2}>Others Fee Total</td><td className="tabular-nums">{formatINR(otherTotal + legacyOther)}</td></tr>
     </tbody><tfoot><tr><th colSpan={2}>Grand total</th><th className="tabular-nums">{formatINR(total)}</th></tr></tfoot></table>
-    <div className="rcld-fee-terms"><b>Terms &amp; Conditions</b><span>1. ₹50 late fee applies after the 10th of the month.</span><span>2. Fees are subject to AEC verification.</span><span>3. Admission fee is non-refundable.</span><span>4. Others charges never reduce the course fee due.</span></div>
-    <footer className="rcld-fee-sign"><div><span>Reference</span><b>{data.referenceNumber || "—"}</b></div><div className="rcld-fee-sign-line"><span>Authorized Signatory</span></div></footer>
+    <div className="rcld-fee-terms"><b>Terms &amp; Conditions</b><span>1. ₹{data.lateFinePerMonth ?? 50} late fee applies after the {data.fineStartDay ?? 11}th of the month.</span><span>2. Fees are subject to AEC verification.</span><span>3. Admission fee is non-refundable.</span><span>4. Others charges never reduce the course fee due.</span></div>
+    <footer className="rcld-fee-sign"><div><span>{data.transactionId ? "Transaction ID / UTR" : "Reference"}</span><b>{reference || "—"}</b></div><div className="rcld-fee-sign-line"><span>Authorized Signatory</span></div></footer>
   </article>;
 }

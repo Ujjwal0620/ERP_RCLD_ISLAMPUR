@@ -178,7 +178,13 @@ export function printStudentForm(raw: PrintableStudent) {
     const doc = iframe.contentWindow?.document;
     if (!doc) { iframe.remove(); return; }
     doc.open(); doc.write(html); doc.close();
-    iframe.onload = () => { iframe.contentWindow?.focus(); iframe.contentWindow?.print(); setTimeout(() => iframe.remove(), 1000); };
+    // `onload` assigned after document.close() never fires in some browsers, so
+    // print on a short timer once the written document is parsed.
+    setTimeout(() => {
+      iframe.contentWindow?.focus();
+      iframe.contentWindow?.print();
+      setTimeout(() => iframe.remove(), 1000);
+    }, 350);
     return;
   }
   win.document.open();

@@ -6,7 +6,6 @@ import { formatINR, formatNumber } from "@/lib/format";
 import { endOfIstDayExclusive, endOfIstMonthExclusive, endOfIstYearExclusive, startOfIstDay, startOfIstMonth, startOfIstYear } from "@/lib/ist-date";
 import DashboardAuditClient, {
   type ConflictRow,
-  type OrphanRow,
   type StudentAuditRow,
 } from "@/components/dashboard/DashboardAuditClient";
 import DashboardExportPanel from "@/components/dashboard/DashboardExportPanel";
@@ -148,7 +147,6 @@ export default async function DashboardPage({
     admissionTrend,
     feeTrend,
     recentFeed,
-    orphanGroups,
     noFeeStudents,
     incompleteStudents,
     conflicts,
@@ -168,15 +166,7 @@ export default async function DashboardPage({
       { $limit: 8 },
     ]),
     FeePayment.aggregate<Group>([
-      {
-        $group: {
-          _id: null,
-          total: { $sum: "$amountPaid" },
-          matched: {
-            $sum: { $cond: ["$isMappedToStudent", "$amountPaid", 0] },
-          },
-        },
-      },
+      { $group: { _id: null, total: { $sum: "$amountPaid" } } },
     ]),
     Student.aggregate<Group>([
       {
@@ -230,22 +220,6 @@ export default async function DashboardPage({
         "_id stCode cleanName fullName course admissionDate dateOfAdmission createdAt totalFee totalFeesPaid totalPaid dueAmount feeStatus",
       )
       .lean(),
-    FeePayment.aggregate<Group>([
-      { $match: { isMappedToStudent: false } },
-      {
-        $group: {
-          _id: "$stCode",
-          name: { $first: "$studentNameClean" },
-          course: { $first: "$course" },
-          paymentCount: { $sum: 1 },
-          total: { $sum: "$amountPaid" },
-          firstPayment: { $min: "$paymentDate" },
-          lastPayment: { $max: "$paymentDate" },
-        },
-      },
-      { $sort: { total: -1 } },
-      { $limit: 200 },
-    ]),
     Student.find({
       $or: [
         { feePaymentsCount: 0 },
@@ -296,10 +270,8 @@ export default async function DashboardPage({
       : Promise.resolve([]),
   ]);
 
-  const feeSummary = feeTotals[0] ?? { total: 0, matched: 0 };
+  const feeSummary = feeTotals[0] ?? { total: 0 };
   const totalFees = Number(feeSummary.total ?? 0);
-  const matchedFees = Number(feeSummary.matched ?? 0);
-  const orphanFees = totalFees - matchedFees;
   const healthSummary = health[0] ?? { total: 0, healthy: 0 };
   const healthScore = Number(healthSummary.total)
     ? Math.round(
@@ -320,15 +292,6 @@ export default async function DashboardPage({
     ...topCourses.map((item) => Number(item.count ?? 0)),
   );
 
-  const orphanRows: OrphanRow[] = orphanGroups.map((group) => ({
-    stCode: String(group._id ?? ""),
-    name: String(group.name ?? ""),
-    course: String(group.course ?? ""),
-    paymentCount: Number(group.paymentCount ?? 0),
-    total: Number(group.total ?? 0),
-    firstPayment: iso(group.firstPayment),
-    lastPayment: iso(group.lastPayment),
-  }));
   const noFeeRows: StudentAuditRow[] = noFeeStudents.map((student) => ({
     stCode: String(student.stCode ?? ""),
     name: String(student.cleanName || student.fullName || ""),
@@ -481,9 +444,9 @@ export default async function DashboardPage({
         <b>Data migration tip — duplicate registration numbers</b>
         <p>
           In Admission List 01.04.2025 TO 17.11.2026, check the Duplicate
-          St_Code Conflicts tab right after the first import. These three pairs
-          of different students share a code; assign distinct codes to keep all
-          3,225 real individuals separated:
+          Registration No. Conflicts tab right after the first import. These
+          three pairs of different students share a code; assign distinct codes
+          to keep all 3,225 real individuals separated:
         </p>
         <ul>
           {KNOWN_CONFLICTS.map((item) => (
@@ -505,9 +468,7 @@ export default async function DashboardPage({
         <article className="kpi-card">
           <span>Total fees collected</span>
           <strong className="tabular-nums">{formatINR(totalFees)}</strong>
-          <small>
-            Matched {formatINR(matchedFees)} · Orphan {formatINR(orphanFees)}
-          </small>
+          <small>All receipts across payment modes</small>
         </article>
         <article className="kpi-card">
           <span>Admissions this month</span>
@@ -629,8 +590,6 @@ export default async function DashboardPage({
         <RecentAdmissionsCard rows={recentRows} />
         <div className="dashboard-audit-column">
           <DashboardAuditClient
-            initialTab={params.audit ?? "orphans"}
-            orphans={orphanRows}
             noFees={noFeeRows}
             incomplete={incompleteRows}
             conflicts={conflictRows}

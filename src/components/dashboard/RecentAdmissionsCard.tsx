@@ -29,7 +29,7 @@ export default function RecentAdmissionsCard({ rows }: { rows: RecentAdmissionRo
 
   return <section className="erp-card dashboard-panel recent-admissions-card">
     <div className="erp-card-head"><div><h2>Recent Admissions</h2><p>Latest {total} admissions · sorted by admission date · 10 per page</p></div><span className="status-pill ok">Live</span></div>
-    <div className="panel-scroll"><table className="student-table compact-table recent-admissions-table"><thead><tr><th>St_Code</th><th>Student</th><th>Course</th><th>D_O_A</th><th>Total Fee</th><th>Paid</th><th>Due</th><th>Status</th><th>Action</th></tr></thead><tbody>{visible.map((student) => <tr key={student.id}>
+    <div className="panel-scroll"><table className="student-table compact-table recent-admissions-table"><thead><tr><th>Registration No.</th><th>Student</th><th>Course</th><th>D_O_A</th><th>Total Fee</th><th>Paid</th><th>Due</th><th>Status</th><th>Action</th></tr></thead><tbody>{visible.map((student) => <tr key={student.id}>
       <td className="tabular-nums"><span className="code-badge">{student.stCode || "—"}</span></td>
       <td>{student.name || "—"}</td>
       <td>{student.course || "—"}</td>

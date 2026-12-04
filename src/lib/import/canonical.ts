@@ -43,6 +43,23 @@ export function normalizeStCode(value: unknown): string {
   return cleaned;
 }
 
+/**
+ * First usable registration number. Manually registered students often store an
+ * empty `stCode` alongside a filled `normalizedStCode`/`studentNumber`, so plain
+ * `??` fallbacks keep the blank string and hide the real code from the UI.
+ */
+export function firstStCode(...candidates: unknown[]): string {
+  for (const candidate of candidates) {
+    const code = normalizeStCode(candidate);
+    if (code) return code;
+  }
+  return "";
+}
+
+export function stCodeNumericValue(stCode: unknown): number {
+  return Number(String(stCode ?? "").replace(/[^0-9]/g, "")) || 0;
+}
+
 export function cleanStudentName(value: unknown, stCode?: string): string {
   let name = String(value ?? "").trim();
   if (stCode && name.endsWith(`_${stCode}`)) name = name.slice(0, -(stCode.length + 1));

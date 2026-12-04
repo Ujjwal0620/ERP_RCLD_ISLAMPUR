@@ -6,6 +6,7 @@ import { requirePermission } from "@/lib/auth";
 import { STUDENT_LIST_FIELDS, normalizeStudentRecord, studentDownloadedFilter, studentSearchFilter, toIdCardStudents } from "@/lib/id-card-data";
 import { studentIdCardSortPipeline } from "@/lib/student-sort";
 import { pickStudentWriteData } from "@/lib/student-write-data";
+import { firstStCode } from "@/lib/import/canonical";
 import Student from "@/models/Student";
 import StudentIdentifier from "@/models/StudentIdentifier";
 import Enrollment from "@/models/Enrollment";
@@ -60,6 +61,7 @@ export async function GET(request:Request){
       items:rawStudents.map((raw,index)=>({
         ...normalizeStudentRecord(raw),
         id:String(raw._id),
+        stCode:firstStCode(raw.stCode,raw.normalizedStCode,raw.studentNumber,raw.regnNo,cardStudents[index]?.registration),
         photoUrl:cardStudents[index]?.photoUrl||"",
         identifiers:codes.filter(c=>String(c.studentId)===String(raw._id)).map(c=>({code:c.code,type:c.type,primary:c.isPrimary})),
         activeEnrollments:enrollments.filter(e=>String(e.studentId)===String(raw._id)).map(e=>({course:e.courseNameSnapshot,registrationCode:e.registrationCode})),
@@ -91,7 +93,16 @@ export async function POST(request: Request) {
     const data = pickStudentWriteData(body);
     const normalized = String(body.identifier || body.registrationCode || data.studentNumber || "").replace(/\s+/g, "").toUpperCase();
     if (normalized && await StudentIdentifier.exists({ normalizedCode: normalized })) return NextResponse.json({ error: "This registration/legacy code is already linked to another record." }, { status: 409 });
-    if (normalized) { data.studentNumber = normalized; data.studentCode = normalized; data.normalizedStCode = normalized; data.currentStCode = normalized; }
+    if (normalized) {
+      data.studentNumber = normalized;
+      data.studentCode = normalized;
+      data.normalizedStCode = normalized;
+      data.currentStCode = normalized;
+      // Keep the canonical `stCode` filled so lists, dashboards, exports and the
+      // public student pages show the registration number instead of a blank.
+      if (!String(data.stCode ?? "").trim()) data.stCode = normalized;
+      data.stCodeNumeric = Number(normalized.replace(/[^0-9]/g, "")) || 0;
+    }
     const phoneNumbers = [...new Set([data.phone, data.mobileNumber, data.studentMobile, data.guardianContactNumber].filter(Boolean))].map(String);
     const student = await Student.create({
       ...data,

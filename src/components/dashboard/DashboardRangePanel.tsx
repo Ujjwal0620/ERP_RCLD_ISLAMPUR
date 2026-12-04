@@ -155,7 +155,7 @@ function AdmissionCard({
             <table className="range-table">
               <thead>
                 <tr>
-                  <th>St_Code</th>
+                  <th>Registration No.</th>
                   <th>Student</th>
                   <th>Father</th>
                   <th>Phone</th>
@@ -239,7 +239,7 @@ function PaymentCard({
               <thead>
                 <tr>
                   <th>Date</th>
-                  <th>St_Code</th>
+                  <th>Registration No.</th>
                   <th>Student</th>
                   <th>Course</th>
                   <th>Amount</th>

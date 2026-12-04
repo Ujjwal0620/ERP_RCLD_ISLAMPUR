@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requirePermission } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
 import Student from "@/models/Student";
+import { firstStCode } from "@/lib/import/canonical";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,9 +16,9 @@ export async function GET(request: Request) {
     const regex = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
     const results = await Student.find({
       $or: [{ stCode: regex }, { normalizedStCode: regex }, { studentNumber: regex }, { cleanName: regex }, { fullName: regex }, { studentName: regex }, { fatherName: regex }, { primaryPhone: regex }, { phones: regex }, { formNo: regex }]
-    }).select("stCode cleanName fullName course primaryPhone photoUrl").sort({ admissionDate: -1 }).limit(8).lean();
+    }).select("stCode normalizedStCode studentNumber regnNo cleanName fullName course primaryPhone photoUrl").sort({ admissionDate: -1 }).limit(8).lean();
     return NextResponse.json({ ok: true, results: results.map((student) => ({
-      stCode: String(student.stCode ?? ""),
+      stCode: firstStCode(student.stCode, student.normalizedStCode, student.studentNumber, student.regnNo),
       name: String(student.cleanName || student.fullName || "Name not recorded"),
       course: String(student.course ?? ""),
       phone: String(student.primaryPhone ?? "")

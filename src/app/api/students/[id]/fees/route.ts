@@ -3,7 +3,8 @@ import { NextResponse } from "next/server";
 import { requirePermission } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
 import { buildStudentFeeSummary, normalizeFeeStCode, normalizeReceiptNo } from "@/lib/fees/student-fee-summary";
-import { buildFeePaymentFields } from "@/lib/fees/fee-ledger";
+import { buildFeePaymentFields, normalizePaymentMode } from "@/lib/fees/fee-ledger";
+import { toMonthKey } from "@/lib/feeCalculations";
 import { recalculateStudentFees } from "@/lib/import/fee-aggregate";
 import { parseSafeDate } from "@/lib/import/canonical";
 import {
@@ -255,13 +256,42 @@ export async function POST(request: Request, { params }: Params) {
       other: items.filter((item) => item.purpose === "Other").reduce((sum, item) => sum + item.amount, 0)
     };
 
+    const paidMonths = Array.isArray(body.paidMonths)
+      ? (body.paidMonths as unknown[])
+          .map((month) => String(month))
+          .filter((month) => /^\d{4}-\d{2}$/.test(month))
+      : [];
+    if (!paidMonths.length) {
+      const inferredMonth = toMonthKey(body.installmentMonth);
+      if (inferredMonth) paidMonths.push(inferredMonth);
+    }
+    const transactionId = String(
+      body.transactionId ?? body.utr ?? body.referenceNumber ?? ""
+    ).trim();
+    const paymentMode = normalizePaymentMode(body.paymentMode ?? body.paymentMethod);
+    if (paymentMode === "ONLINE" && !transactionId) {
+      return NextResponse.json({ ok: false, error: "TRANSACTION_ID_REQUIRED" }, { status: 400 });
+    }
+    const otherFeesInput = (body.otherFees ?? {}) as Record<string, unknown>;
+    const registrationFee = Math.max(
+      0,
+      Number(body.registrationFee ?? otherFeesInput.registrationFee ?? 0) || 0
+    );
+    const labCharge = Math.max(0, Number(otherFeesInput.labCharge ?? 0) || 0);
+    const lateFine = Math.max(0, Number(otherFeesInput.lateFine ?? 0) || 0);
+
     const paymentFields = {
       receiptNo,
       normalizedMrNo,
       paymentDate: date.date,
-      paymentMethod: String(body.paymentMode ?? body.paymentMethod ?? "Cash"),
-      referenceNumber: String(body.referenceNumber ?? ""),
+      paymentMethod: paymentMode,
+      referenceNumber: String(body.referenceNumber ?? transactionId),
+      transactionId,
       installmentMonth: String(body.installmentMonth ?? ""),
+      paidMonths,
+      registrationFee,
+      labCharge,
+      lateFine,
       note: String(body.note ?? ""),
       items,
       totalAmount
@@ -294,7 +324,7 @@ export async function POST(request: Request, { params }: Params) {
       ? (body.lateFineMonthsPaid as unknown[])
           .map((month) => String(month))
           .filter((month) => /^\d{4}-\d{2}$/.test(month))
-      : [];
+      : paidMonths;
     const paymentSet = {
       stCode,
       normalizedStCode: stCode,
@@ -317,6 +347,9 @@ export async function POST(request: Request, { params }: Params) {
       otherFeesTotal: ledgerFields.otherFeesTotal,
       lateFinePaid: ledgerFields.lateFinePaid,
       lateFineMonthsPaid,
+      paidMonths,
+      transactionId,
+      registrationFee: ledgerFields.otherFees.registrationFee,
       amtPaid: totalAmount,
       totalAmount,
       financialYear: ledgerFields.financialYear,
@@ -324,8 +357,8 @@ export async function POST(request: Request, { params }: Params) {
       items,
       breakup,
       installmentMonth: String(body.installmentMonth ?? ""),
-      paymentMode: String(body.paymentMode ?? body.paymentMethod ?? "Cash"),
-      referenceNumber: String(body.referenceNumber ?? ""),
+      paymentMode,
+      referenceNumber: String(body.referenceNumber ?? transactionId),
       note: String(body.note ?? ""),
       createdBy: actor.id
     };
@@ -343,7 +376,7 @@ export async function POST(request: Request, { params }: Params) {
     const updatedStudent = await Student.findById(student._id).select("totalFee dueAmount").lean();
     return NextResponse.json({
       ok: true,
-      receipt: { ...paymentFields, stCode, bucket },
+      receipt: { ...paymentFields, paidMonths, transactionId, stCode, bucket },
       summary: {
         courseFee: items.filter((item) => item.feeBucket === "COURSE_FEE").reduce((sum, item) => sum + item.amount, 0),
         instituteExtra: items.filter((item) => item.feeBucket === "INSTITUTE_EXTRA").reduce((sum, item) => sum + item.amount, 0),

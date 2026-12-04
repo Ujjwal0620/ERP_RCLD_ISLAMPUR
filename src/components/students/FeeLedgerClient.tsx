@@ -23,6 +23,7 @@ export type LedgerRow = {
   installmentMonth?: string;
   paymentMode?: string;
   referenceNumber?: string;
+  transactionId?: string;
   note?: string;
 };
 
@@ -42,20 +43,20 @@ export default function FeeLedgerClient({ stCode, payments, studentName = "", to
   const [showAdd, setShowAdd] = useState(false);
   const [receipt, setReceipt] = useState<LedgerRow | null>(null);
   const [error, setError] = useState("");
-  const [form, setForm] = useState({ mrNo: "", paymentDate: "", amountPaid: "", course: "" });
+  const [form, setForm] = useState({ mrNo: "", paymentDate: "", amountPaid: "", course: "", paymentMode: "CASH" });
   const [editing, setEditing] = useState<string | null>(null);
 
   const total = rows.reduce((sum, row) => sum + Number(row.amountPaid || 0), 0);
 
   async function addPayment() {
     setError("");
-    const response = await fetch("/api/admin/fees", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...form, stCode, amountPaid: Number(form.amountPaid) }) });
+    const response = await fetch("/api/admin/fees", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...form, stCode, amountPaid: Number(form.amountPaid), paymentMode: form.paymentMode }) });
     const data = await response.json().catch(() => ({})) as { ok?: boolean; error?: string; payment?: Record<string, unknown> };
     if (!response.ok || !data.ok) { setError(data.error || "ADD_FAILED"); return; }
     const payment = data.payment ?? {};
     setRows((current) => [{ id: String(payment._id ?? ""), mrNo: form.mrNo, paymentDate: form.paymentDate, amountPaid: Number(form.amountPaid), course: form.course, source: "Manual" }, ...current]);
     setShowAdd(false);
-    setForm({ mrNo: "", paymentDate: "", amountPaid: "", course: "" });
+    setForm({ mrNo: "", paymentDate: "", amountPaid: "", course: "", paymentMode: "CASH" });
     router.refresh();
   }
 
@@ -91,7 +92,7 @@ export default function FeeLedgerClient({ stCode, payments, studentName = "", to
           <td className="tabular-nums">{formatINR(row.breakup?.installment ?? row.installmentFee ?? 0)}</td>
           <td className="tabular-nums" title={row.otherFees ? OTHERS_HEAD_LABELS.map(([label, key]) => `${label}: ${row.otherFees?.[key] ?? 0}`).join(" · ") : undefined}>{formatINR(row.breakup ? (row.breakup.registrationFee ?? 0) + (row.breakup.labCharge ?? 0) + (row.breakup.lateFine ?? 0) + (row.breakup.idCardFee ?? 0) + (row.breakup.examFee ?? 0) + (row.breakup.kits ?? 0) + (row.breakup.certificateCorrection ?? 0) + (row.breakup.other ?? 0) : row.otherFeesTotal ?? 0)}</td>
           <td className="tabular-nums">{editing === row.id ? <input type="number" value={row.amountPaid} onChange={(event) => setRows((current) => current.map((item) => item.id === row.id ? { ...item, amountPaid: Number(event.target.value) } : item))} /> : formatINR(row.amountPaid)}</td>
-          <td><span className="status-pill">{row.paymentMode || "—"}</span></td>
+          <td><span className="status-pill" title={row.transactionId ? `Transaction ID / UTR: ${row.transactionId}` : undefined}>{row.paymentMode || "—"}</span></td>
           <td>{row.course || "—"}</td>
           <td><span className="status-pill">{row.source}</span></td>
           <td><div className="id-row-action">{editing === row.id ? <><button type="button" className="table-link" onClick={() => void saveEdit(row)}>Save</button><button type="button" className="table-link" onClick={() => setEditing(null)}>Cancel</button></> : <><button type="button" className="table-link" onClick={() => setReceipt(row)}>Print Receipt</button><button type="button" className="table-link" onClick={() => setEditing(row.id)}>Edit</button><button type="button" className="table-link" onClick={() => void remove(row.id)}>Delete</button></>}</div></td>
@@ -105,6 +106,7 @@ export default function FeeLedgerClient({ stCode, payments, studentName = "", to
         <label className="student-filter-field"><span>Payment date</span><input type="date" value={form.paymentDate} onChange={(event) => setForm({ ...form, paymentDate: event.target.value })} /></label>
         <label className="student-filter-field"><span>Amount (₹)</span><input type="number" value={form.amountPaid} onChange={(event) => setForm({ ...form, amountPaid: event.target.value })} /></label>
         <label className="student-filter-field"><span>Course</span><input value={form.course} onChange={(event) => setForm({ ...form, course: event.target.value })} /></label>
+        <label className="student-filter-field"><span>Mode</span><select value={form.paymentMode} onChange={(event) => setForm({ ...form, paymentMode: event.target.value })}><option value="CASH">CASH</option><option value="ONLINE">ONLINE</option></select></label>
       </div>
       <div className="form-actions"><button type="button" className="primary-action" onClick={() => void addPayment()}>Save payment</button><button type="button" className="secondary-action" onClick={() => setShowAdd(false)}>Cancel</button></div>
     </div></div>}
@@ -118,8 +120,9 @@ export default function FeeLedgerClient({ stCode, payments, studentName = "", to
         paymentDate: receipt.paymentDate,
         breakup: receipt.breakup ?? { admissionFee: 0, installment: 0, labCharge: 0, lateFine: 0, other: receipt.amountPaid },
         installmentMonth: receipt.installmentMonth || formatDate(receipt.paymentDate),
-        paymentMode: receipt.paymentMode || "Cash",
+        paymentMode: receipt.paymentMode || "CASH",
         referenceNumber: receipt.referenceNumber || "",
+        transactionId: receipt.transactionId || "",
         note: receipt.note || "Fee payment",
         totalFees,
         dueAmount

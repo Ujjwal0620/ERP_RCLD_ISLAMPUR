@@ -108,7 +108,7 @@ async function paymentList(url: URL): Promise<ReportSpec> {
   const rows: Cell[][] = [];
   let grandTotal = 0;
   let cash = 0;
-  let bank = 0;
+  let online = 0;
   let other = 0;
 
   payments.forEach((payment, index) => {
@@ -118,7 +118,7 @@ async function paymentList(url: URL): Promise<ReportSpec> {
     const total = normalized.amountPaid || normalized.mainFeeTotal + normalized.otherFeesTotal;
     grandTotal += total;
     if (normalized.paymentMode === "CASH") cash += total;
-    else if (normalized.paymentMode === "BANK") bank += total;
+    else if (normalized.paymentMode === "ONLINE") online += total;
     else other += total;
     rows.push([
       index + 1,
@@ -138,7 +138,7 @@ async function paymentList(url: URL): Promise<ReportSpec> {
   const totalRow: Cell[] = ["", "", "", "", "", "", "", "", "", "Total-", grandTotal];
   const summary: Cell[][] = [
     ["CASH PAYMENT-", cash],
-    ["BANK PAYMENT-", bank],
+    ["ONLINE PAYMENT-", online],
   ];
   if (other > 0) summary.push(["MODE NOT RECORDED-", other]);
 

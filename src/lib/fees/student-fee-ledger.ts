@@ -160,6 +160,8 @@ export function buildStudentFeeLedger(input: {
   planAssessed?: Partial<Record<OtherFeeKey, unknown>>;
   settings?: FeeSettingsInput | null;
   asOf?: unknown;
+  /** Late fine computed by the shared `lib/feeCalculations` engine. */
+  lateFineSection?: Omit<LateFineLedger, "unpaidMonths"> | null;
 }): StudentFeeLedger {
   const settings = normalizeFeeSettings(input.settings);
   const asOf = istDateKey(input.asOf ?? new Date());
@@ -217,7 +219,7 @@ export function buildStudentFeeLedger(input: {
   const courseStatus: StudentFeeLedger["course"]["status"] =
     payable <= 0 ? (coursePaid > 0 ? "Paid" : "Not Paid") : courseDue <= 0 ? "Paid" : coursePaid > 0 ? "Partial" : "Not Paid";
 
-  const lateFine = calculateLateFine({
+  const lateFine = input.lateFineSection ?? calculateLateFine({
     admissionDate: input.admissionDate,
     courseFeeTotal: payable,
     payments: receipts.map((receipt) => ({

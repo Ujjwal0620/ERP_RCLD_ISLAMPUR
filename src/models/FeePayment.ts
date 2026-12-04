@@ -45,6 +45,12 @@ const schema = new Schema({
   otherFeesTotal: { type: Number, default: 0, min: 0 },
   lateFinePaid: { type: Number, default: 0, min: 0 },
   lateFineMonthsPaid: { type: [String], default: [] },
+  /** Array of month keys (YYYY-MM) that have been paid, e.g., ["2026-05", "2026-07"] */
+  paidMonths: { type: [String], default: [] },
+  /** UTR / online transaction reference for ONLINE payments. */
+  transactionId: { type: String, default: "" },
+  /** One-time registration fee captured on this receipt (kept beside otherFees for reporting). */
+  registrationFee: { type: Number, default: 0, min: 0 },
   items: { type: [itemSchema], default: [] },
   breakup: {
     admissionFee: { type: Number, default: 0 },

@@ -9,7 +9,9 @@ const schema = new Schema({
   currency: { type: String, default: "INR", immutable: true },
   paidAt: { type: Date, required: true, index: true },
   receiptNumber: { type: String, trim: true },
-  paymentMethod: { type: String, enum: ["CASH", "UPI", "BANK_TRANSFER", "CARD", "CHEQUE", "DD", "OTHER", "UNKNOWN"], default: "UNKNOWN" },
+  // Legacy values are retained so historical entries stay readable; new manual
+  // receipts use only CASH or ONLINE.
+  paymentMethod: { type: String, enum: ["CASH", "ONLINE", "UPI", "BANK_TRANSFER", "CARD", "CHEQUE", "DD", "OTHER", "UNKNOWN"], default: "UNKNOWN" },
   referenceNumber: { type: String, trim: true },
   note: { type: String, trim: true, maxlength: 1000 },
   source: { type: String, enum: ["MANUAL", "IMPORT", "MIGRATION"], required: true },

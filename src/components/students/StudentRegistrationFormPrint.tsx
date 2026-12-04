@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import Link from "next/link";
 import { Printer } from "lucide-react";
 import { printStudentForm } from "@/features/students/print/printStudentForm";
 import { toPrintableStudent } from "@/features/students/print/studentForPrint";
@@ -44,16 +45,29 @@ export function RegistrationPrintPageView(props: Props & { studentId: string }) 
   useEffect(() => {
     const timer = setTimeout(() => printStudentForm(printable(props)), 250);
     return () => clearTimeout(timer);
-  }, [props]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.studentId]);
   return (
     <section className="content-card">
       <div className="page-heading">
         <div>
           <span className="eyebrow">RCLD / REGISTRATION PRINT</span>
           <h1>Student Registration Form</h1>
-          <p>The official A4 form opened in your browser print dialog. Choose A4 portrait with default margins.</p>
+          <p>
+            Registration form for {String(props.student.applicantName || props.student.fullName || "student")} ·{" "}
+            {props.identifierCode || "no registration number"}. The A4 form opens in your browser print dialog — choose
+            A4 portrait with default margins.
+          </p>
         </div>
-        <StudentRegistrationFormPrintButton {...props} label="Print Again" />
+        <div className="student-actions">
+          <StudentRegistrationFormPrintButton {...props} label="Print Again" />
+          <Link className="secondary-action" href={`/dashboard/students/${props.studentId}`}>
+            Go to profile
+          </Link>
+          <Link className="secondary-action" href="/dashboard/students">
+            Back to students
+          </Link>
+        </div>
       </div>
     </section>
   );

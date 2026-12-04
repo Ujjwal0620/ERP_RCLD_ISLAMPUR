@@ -14,7 +14,14 @@ const paymentSchema = new Schema({
   paymentDate: { type: Date, default: Date.now, index: true },
   paymentMethod: { type: String, default: "Cash" },
   referenceNumber: { type: String, default: "" },
+  /** UTR / online transaction reference for ONLINE payments. */
+  transactionId: { type: String, default: "" },
   installmentMonth: { type: String, default: "" },
+  /** Month keys (YYYY-MM) settled by this receipt. */
+  paidMonths: { type: [String], default: [] },
+  registrationFee: { type: Number, default: 0, min: 0 },
+  labCharge: { type: Number, default: 0, min: 0 },
+  lateFine: { type: Number, default: 0, min: 0 },
   note: { type: String, default: "" },
   items: { type: [itemSchema], default: [] },
   totalAmount: { type: Number, default: 0, min: 0 },

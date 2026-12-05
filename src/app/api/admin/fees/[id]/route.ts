@@ -3,7 +3,9 @@ import { requirePermission } from "@/lib/auth";
 import { recalculateStudentFees } from "@/lib/import/fee-aggregate";
 import { parseSafeDate } from "@/lib/import/canonical";
 import { normalizeMrNo } from "@/lib/import/canonical-rows";
+import FeeLedgerEntry from "@/models/FeeLedgerEntry";
 import FeePayment from "@/models/FeePayment";
+import StudentFee from "@/models/StudentFee";
 
 export const runtime = "nodejs";
 
@@ -45,10 +47,30 @@ export async function PATCH(request: Request, context: Context) {
     if (!Object.keys(set).length) return NextResponse.json({ ok: false, error: "NO_FIELDS" }, { status: 400 });
 
     const mrNo = body.mrNo !== undefined ? String(set.mrNo) : String(existing.mrNo ?? "");
+    if (!mrNo.trim()) return NextResponse.json({ ok: false, error: "MR_NUMBER_REQUIRED" }, { status: 400 });
     const normalizedMrNo = normalizeMrNo(mrNo);
     set.mrNo = mrNo;
     set.normalizedMrNo = normalizedMrNo;
     set.normalizedPaymentKey = `${existing.stCode}|${normalizedMrNo}`;
+
+    if (body.mrNo !== undefined && normalizedMrNo !== normalizeMrNo(existing.mrNo)) {
+      const duplicate = await FeePayment.exists({
+        _id: { $ne: existing._id },
+        $or: [
+          { normalizedPaymentKey: set.normalizedPaymentKey },
+          {
+            normalizedStCode: existing.normalizedStCode || existing.stCode,
+            normalizedMrNo,
+          },
+        ],
+      });
+      if (duplicate) {
+        return NextResponse.json({
+          ok: false,
+          error: "Another receipt already uses this MR number.",
+        }, { status: 409 });
+      }
+    }
 
     if (body.amountPaid !== undefined) {
       const amount = Number(set.amountPaid);
@@ -76,6 +98,41 @@ export async function PATCH(request: Request, context: Context) {
 
     const payment = await FeePayment.findByIdAndUpdate(id, { $set: set }, { new: true, runValidators: true }).lean();
     if (!payment) return NextResponse.json({ ok: false, error: "PAYMENT_NOT_FOUND" }, { status: 404 });
+
+    // The ledger merges FeePayment and the StudentFee plan and prefers the plan
+    // copy, so an edited receipt must be updated in both stores. The plan copy
+    // is matched by its previous MR number before the new values are applied.
+    const previousNormalizedMrNo = normalizeMrNo(existing.mrNo);
+    const plans = previousNormalizedMrNo ? await StudentFee.find({
+      $or: [
+        { studentId: payment.studentId },
+        ...(payment.stCode ? [{ stCode: payment.stCode }] : []),
+        ...(payment.normalizedStCode ? [{ normalizedStCode: payment.normalizedStCode }] : []),
+      ],
+    })
+      .select("payments")
+      .lean()
+      : [];
+    for (const plan of plans) {
+      const payments = (Array.isArray(plan.payments) ? plan.payments : []).map((entry) => ({ ...entry })) as Array<Record<string, unknown>>;
+      let touched = false;
+      for (const entry of payments) {
+        const entryMr = normalizeMrNo(entry.normalizedMrNo || entry.receiptNo);
+        if (entryMr !== previousNormalizedMrNo) continue;
+        entry.receiptNo = mrNo;
+        entry.normalizedMrNo = normalizedMrNo;
+        if (body.paymentDate !== undefined) entry.paymentDate = set.paymentDate;
+        if (body.amountPaid !== undefined) {
+          entry.totalAmount = Number(set.amountPaid);
+          if (Array.isArray(set.items)) entry.items = set.items;
+        }
+        touched = true;
+      }
+      if (touched) {
+        await StudentFee.updateOne({ _id: plan._id }, { $set: { payments } }).catch(() => undefined);
+      }
+    }
+
     await recalculateStudentFees(payment.studentId);
     return NextResponse.json({ ok: true, payment });
   } catch (error) {
@@ -90,6 +147,36 @@ export async function DELETE(_request: Request, context: Context) {
     await requirePermission("students.update");
     const payment = await FeePayment.findByIdAndDelete((await context.params).id).lean();
     if (!payment) return NextResponse.json({ ok: false, error: "PAYMENT_NOT_FOUND" }, { status: 404 });
+    // Manual receipts are mirrored on the StudentFee plan; remove that copy too
+    // so a deleted receipt does not come back from the other store.
+    const normalizedMrNo = normalizeMrNo(payment.mrNo);
+    await StudentFee.updateMany(
+      {
+        $or: [
+          { stCode: payment.stCode },
+          { normalizedStCode: payment.normalizedStCode },
+          { studentId: payment.studentId },
+        ],
+      },
+      {
+        $pull: {
+          payments: {
+            $or: [
+              { normalizedMrNo },
+              { receiptNo: String(payment.mrNo ?? "") },
+            ],
+          },
+        },
+      },
+    );
+    // Drop the matching legacy ledger row too, otherwise the deleted receipt
+    // would still be listed under the profile's legacy entries.
+    if (payment.studentId && payment.mrNo) {
+      await FeeLedgerEntry.collection.deleteMany({
+        studentId: payment.studentId,
+        receiptNumber: { $in: [String(payment.mrNo), normalizedMrNo] },
+      });
+    }
     await recalculateStudentFees(payment.studentId);
     return NextResponse.json({ ok: true });
   } catch (error) {

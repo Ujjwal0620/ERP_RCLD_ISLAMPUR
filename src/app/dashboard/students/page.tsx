@@ -7,11 +7,10 @@ import {
   studentDownloadedFilter,
   toIdCardStudents,
 } from "@/lib/id-card-data";
-import { formatDate, formatINR, formatNumber } from "@/lib/format";
+import { formatNumber } from "@/lib/format";
 import { endOfIstDayExclusive, startOfIstDay } from "@/lib/ist-date";
 import { firstStCode } from "@/lib/import/canonical";
-import IdCardModalButton from "@/components/id-card/IdCardModalButton";
-import RegistrationPrintButton from "@/components/students/RegistrationPrintButton";
+import StudentsDirectoryTable from "@/components/students/StudentsDirectoryTable";
 import Student from "@/models/Student";
 import StudentIdentifier from "@/models/StudentIdentifier";
 import Enrollment from "@/models/Enrollment";
@@ -303,9 +302,20 @@ export default async function StudentsPage({
           student.fullName ||
           "Name not recorded",
       ),
-      course: String(raw?.course || raw?.courseName || ""),
-      admissionDate: raw?.admissionDate || raw?.dateOfAdmission || null,
-      primaryPhone: String(raw?.primaryPhone || ""),
+      course: student.course || String(raw?.courseName || raw?.course || ""),
+      admissionDate: (raw?.admissionDate || raw?.dateOfAdmission || null) as
+        | string
+        | Date
+        | null,
+      primaryPhone: String(
+        raw?.primaryPhone ||
+          (Array.isArray(raw?.phones) ? raw.phones[0] : "") ||
+          raw?.studentMobile ||
+          raw?.mobileNumber ||
+          raw?.phone ||
+          raw?.guardianContactNumber ||
+          "",
+      ),
       totalFeesPaid: Number(raw?.totalFeesPaid ?? 0),
       feePaymentsCount: Number(raw?.feePaymentsCount ?? 0),
       dataStatus: String(raw?.dataStatus || "INCOMPLETE"),
@@ -489,111 +499,7 @@ export default async function StudentsPage({
           <p>Try a different search term or clear the filters.</p>
         </div>
       ) : (
-        <div className="student-directory-full">
-          <div className="student-table-wrap">
-            <table className="student-table">
-              <thead>
-                <tr>
-                  <th>Photo</th>
-                  <th>Student</th>
-                  <th>Course</th>
-                  <th>D_O_A</th>
-                  <th>Phone</th>
-                  <th>Total fees paid</th>
-                  <th>Data status</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((student, index) => (
-                  <tr
-                    key={student.stCode || student.id || `student-row-${index}`}
-                  >
-                    <td>
-                      {student.photoUrl ? (
-                        <img
-                          src={student.photoUrl}
-                          alt=""
-                          width="36"
-                          height="36"
-                        />
-                      ) : (
-                        <span className="student-cell-placeholder">
-                          {student.cleanName.slice(0, 1).toUpperCase() || "?"}
-                        </span>
-                      )}
-                    </td>
-                    <td>
-                      <b>{student.cleanName}</b>
-                      <small>
-                        <span className="code-badge">
-                          {student.stCode || student.codes[0] || "—"}
-                        </span>
-                        {student.formNo ? ` · Form ${student.formNo}` : ""}
-                      </small>
-                    </td>
-                    <td>
-                      <span className="course-pill">
-                        {student.course || "—"}
-                      </span>
-                    </td>
-                    <td className="tabular-nums">
-                      {formatDate(student.admissionDate as Date | null)}
-                    </td>
-                    <td className="tabular-nums">
-                      {student.primaryPhone || "—"}
-                    </td>
-                    <td className="tabular-nums">
-                      <b>{formatINR(student.totalFeesPaid)}</b>
-                      <small>
-                        {student.feePaymentsCount} receipt
-                        {student.feePaymentsCount === 1 ? "" : "s"}
-                      </small>
-                    </td>
-                    <td>
-                      <span
-                        className={`status-pill ${student.dataStatus === "COMPLETE" ? "ok" : "warn"}`}
-                      >
-                        {student.dataStatus === "COMPLETE"
-                          ? "Complete"
-                          : "Incomplete"}
-                      </span>
-                    </td>
-                    <td>
-                      <div className="id-row-action">
-                        <Link
-                          href={
-                            "/dashboard/students/" +
-                            (student.stCode ||
-                              student.codes[0] ||
-                              student.id)
-                          }
-                          className="table-link"
-                        >
-                          Profile
-                        </Link>
-                        <RegistrationPrintButton
-                          student={student.raw || {}}
-                          identifierCode={student.codes[0] || ""}
-                          photoUrl={student.photoUrl}
-                          label="Print Form"
-                          className="table-link"
-                        />
-                        {student.cardStudent && (
-                          <IdCardModalButton
-                            student={student.cardStudent}
-                            label="ID Card"
-                            className="table-link"
-                          />
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <StudentsDirectoryTable rows={rows} />
       )}
 
       <div className="student-pagination">

@@ -92,7 +92,20 @@ export async function POST(request: Request) {
     await connectToDatabase();
     const data = pickStudentWriteData(body);
     const normalized = String(body.identifier || body.registrationCode || data.studentNumber || "").replace(/\s+/g, "").toUpperCase();
-    if (normalized && await StudentIdentifier.exists({ normalizedCode: normalized })) return NextResponse.json({ error: "This registration/legacy code is already linked to another record." }, { status: 409 });
+    if (normalized) {
+      // Identifiers can outlive a student deleted directly in the database.
+      // Prune those orphans before saying the code is taken.
+      const identifiers = await StudentIdentifier.find({ normalizedCode: normalized }).select("_id studentId").lean();
+      if (identifiers.length) {
+        const liveStudents = await Student.find({ _id: { $in: identifiers.map((item) => item.studentId) } }).select("_id").lean();
+        const liveIds = new Set(liveStudents.map((student) => String(student._id)));
+        const staleIds = identifiers.filter((item) => !liveIds.has(String(item.studentId))).map((item) => item._id);
+        if (staleIds.length) await StudentIdentifier.deleteMany({ _id: { $in: staleIds } });
+      }
+      const codeTaken = await Student.exists({ $or: [{ stCode: normalized }, { normalizedStCode: normalized }, { studentNumber: normalized }] });
+      const identifierTaken = await StudentIdentifier.exists({ normalizedCode: normalized });
+      if (codeTaken || identifierTaken) return NextResponse.json({ error: "This registration/legacy code is already linked to another record." }, { status: 409 });
+    }
     if (normalized) {
       data.studentNumber = normalized;
       data.studentCode = normalized;

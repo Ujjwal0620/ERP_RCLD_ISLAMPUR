@@ -637,6 +637,26 @@ input {
 .student-table tr:last-child td {
   border-bottom: 0;
 }
+.student-table tr.selected-row td {
+  background: #f0f9ff;
+}
+.student-bulk-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 10px;
+  padding: 9px 12px;
+  background: #fafbfc;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  font-size: 11px;
+  color: #607089;
+}
+.student-bulk-bar button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 .student-table td b {
   display: block;
   color: var(--ink);

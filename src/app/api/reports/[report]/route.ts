@@ -174,7 +174,7 @@ function sexLabel(value: unknown): string {
 
 async function admissionList(url: URL): Promise<ReportSpec> {
   const { from, to, start, end } = resolveRange(url);
-  const students = await Student.find({ admissionDate: { $gte: start, $lt: end } })
+  const students = await Student.find({ status: { $ne: "ARCHIVED" }, archived: { $ne: true }, admissionDate: { $gte: start, $lt: end } })
     .sort({ admissionDate: 1, stCodeNumeric: 1, stCode: 1 })
     .limit(20000)
     .select("stCode cleanName fullName studentName sex gender fatherName fatherOrHusbandName primaryPhone studentMobile phone course courseName formNo formNumber registrationNoHo registrationNoAec")

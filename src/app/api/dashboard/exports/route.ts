@@ -61,6 +61,8 @@ export async function GET(request: Request) {
     const [students, payments] = await Promise.all([
       needsAdmissions
         ? Student.find({
+            status: { $ne: "ARCHIVED" },
+            archived: { $ne: true },
             $or: [
               { admissionDate: { $gte: start, $lt: end } },
               { dateOfAdmission: { $gte: start, $lt: end } },

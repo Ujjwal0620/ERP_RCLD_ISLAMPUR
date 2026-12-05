@@ -15,6 +15,8 @@ export async function GET(request: Request) {
     await connectToDatabase();
     const regex = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
     const results = await Student.find({
+      status: { $ne: "ARCHIVED" },
+      archived: { $ne: true },
       $or: [{ stCode: regex }, { normalizedStCode: regex }, { studentNumber: regex }, { cleanName: regex }, { fullName: regex }, { studentName: regex }, { fatherName: regex }, { primaryPhone: regex }, { phones: regex }, { formNo: regex }]
     }).select("stCode normalizedStCode studentNumber regnNo cleanName fullName course primaryPhone photoUrl").sort({ admissionDate: -1 }).limit(8).lean();
     return NextResponse.json({ ok: true, results: results.map((student) => ({

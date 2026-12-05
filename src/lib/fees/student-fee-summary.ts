@@ -86,6 +86,10 @@ export type UnifiedReceipt = {
   referenceNumber: string;
   note: string;
   duplicateCount: number;
+  /** Mongo id of the mirrored receipt in the FeePayment collection, when present. */
+  feePaymentId?: string;
+  /** Mongo subdocument id of the receipt stored on the StudentFee plan. */
+  planPaymentId?: string;
 };
 
 export type StudentFeeSummary = {
@@ -150,8 +154,13 @@ export function normalizeFeeStCode(value: unknown): string {
     .toUpperCase();
 }
 
-export function receiptDedupKey(record: PaymentRecordInput): string {
-  const stCode = normalizeFeeStCode(record.normalizedStCode || record.stCode);
+export function receiptDedupKey(
+  record: PaymentRecordInput,
+  fallbackStCode?: unknown,
+): string {
+  const stCode = normalizeFeeStCode(
+    record.normalizedStCode || record.stCode || fallbackStCode,
+  );
   const mrNo =
     normalizeReceiptNo(record.normalizedMrNo) ||
     normalizeReceiptNo(record.mrNo) ||
@@ -166,7 +175,11 @@ const number = (value: unknown): number => {
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
-function toReceipt(record: PaymentRecordInput, isImport: boolean): UnifiedReceipt {
+function toReceipt(
+  record: PaymentRecordInput,
+  isImport: boolean,
+  fallbackStCode?: unknown,
+): UnifiedReceipt {
   const ledger = normalizeFeePayment(record as FeePaymentLike, {
     legacyFallback: isImport ? "installment" : "other",
   });
@@ -189,8 +202,10 @@ function toReceipt(record: PaymentRecordInput, isImport: boolean): UnifiedReceip
   const paymentDate = rawDate ? new Date(String(rawDate)) : null;
   const mrNo = String(record.mrNo ?? record.receiptNo ?? "").trim();
   return {
-    id: String(record.id ?? record._id ?? receiptDedupKey(record)),
-    stCode: normalizeFeeStCode(record.normalizedStCode || record.stCode),
+    id: String(record.id ?? record._id ?? receiptDedupKey(record, fallbackStCode)),
+    stCode: normalizeFeeStCode(
+      record.normalizedStCode || record.stCode || fallbackStCode,
+    ),
     mrNo,
     normalizedMrNo: normalizeReceiptNo(record.normalizedMrNo) || normalizeReceiptNo(mrNo),
     paymentDate:
@@ -213,6 +228,12 @@ function toReceipt(record: PaymentRecordInput, isImport: boolean): UnifiedReceip
     referenceNumber: String(record.referenceNumber ?? ""),
     note: String(record.note ?? ""),
     duplicateCount: 1,
+    feePaymentId: isImport
+      ? String(record.id ?? record._id ?? "")
+      : "",
+    planPaymentId: isImport
+      ? ""
+      : String(record.id ?? record._id ?? ""),
   };
 }
 
@@ -233,6 +254,8 @@ export type BuildSummaryInput = {
   importedPayments?: PaymentRecordInput[];
   manualPayments?: PaymentRecordInput[];
   masterTotal?: number | null;
+  /** Registration code used to dedupe plan receipts, which carry no stCode. */
+  stCode?: unknown;
 };
 
 /**
@@ -264,8 +287,8 @@ export function buildStudentFeeSummary(input: BuildSummaryInput): StudentFeeSumm
   let duplicateReceiptCount = 0;
 
   for (const record of input.importedPayments ?? []) {
-    const receipt = toReceipt(record, true);
-    const key = receiptDedupKey(record);
+    const receipt = toReceipt(record, true, input.stCode);
+    const key = receiptDedupKey(record, input.stCode);
     const existing = merged.get(key);
     if (existing) {
       existing.duplicateCount += 1;
@@ -276,12 +299,14 @@ export function buildStudentFeeSummary(input: BuildSummaryInput): StudentFeeSumm
   }
 
   for (const record of input.manualPayments ?? []) {
-    const receipt = toReceipt(record, false);
-    const key = receiptDedupKey(record);
+    const receipt = toReceipt(record, false, input.stCode);
+    const key = receiptDedupKey(record, input.stCode);
     const existing = merged.get(key);
     if (existing) {
       existing.duplicateCount += 1;
       duplicateReceiptCount += 1;
+      // The mirrored FeePayment receipt is removed together with the plan copy.
+      receipt.feePaymentId = existing.feePaymentId || "";
     }
     // Manual receipt overrides the imported copy so itemisation is preserved.
     merged.set(key, receipt);

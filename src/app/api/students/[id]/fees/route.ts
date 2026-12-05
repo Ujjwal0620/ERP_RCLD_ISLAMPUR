@@ -106,7 +106,8 @@ export async function GET(_request: Request, { params }: Params) {
         : null,
       importedPayments: imported as never,
       manualPayments: (plan?.payments ?? []) as never,
-      masterTotal
+      masterTotal,
+      stCode
     });
 
     const rule = resolveCourseFee(course, masterTotal);

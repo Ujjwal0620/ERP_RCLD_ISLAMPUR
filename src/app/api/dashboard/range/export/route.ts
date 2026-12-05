@@ -127,7 +127,7 @@ export async function GET(request: Request) {
 
     const [students, payments] = await Promise.all([
       needsAdmissions
-        ? Student.find({ admissionDate: { $gte: start, $lt: end } })
+        ? Student.find({ status: { $ne: "ARCHIVED" }, archived: { $ne: true }, admissionDate: { $gte: start, $lt: end } })
             .sort({ admissionDate: 1, stCode: 1 })
             .limit(10000)
             .select("stCode cleanName fullName fatherName course primaryPhone studentMobile admissionDate totalFee totalFeesPaid totalPaid dueAmount feeStatus")

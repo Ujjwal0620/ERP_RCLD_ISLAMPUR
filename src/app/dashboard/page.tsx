@@ -61,6 +61,12 @@ export default async function DashboardPage({
   await connectToDatabase();
   const params = await searchParams;
   const now = new Date();
+  // Archived/deleted records must never resurface in dashboard counts, feeds
+  // or exports.
+  const VISIBLE_STUDENT = {
+    status: { $ne: "ARCHIVED" },
+    archived: { $ne: true },
+  };
   const period: Period = ["day", "month", "year"].includes(params.period || "")
     ? (params.period as Period)
     : "month";
@@ -153,14 +159,15 @@ export default async function DashboardPage({
     rangeAdmissions,
     rangePayments,
   ] = await Promise.all([
-    Student.countDocuments({ stCode: { $ne: "" } }),
+    Student.countDocuments({ ...VISIBLE_STUDENT, stCode: { $ne: "" } }),
     Student.countDocuments({
+      ...VISIBLE_STUDENT,
       admissionDate: { $gte: rangeStart, $lt: rangeEnd },
     }),
-    Student.countDocuments({ admissionDate: { $gte: monthStart } }),
-    Student.distinct("course", { course: { $ne: "" } }),
+    Student.countDocuments({ ...VISIBLE_STUDENT, admissionDate: { $gte: monthStart } }),
+    Student.distinct("course", { ...VISIBLE_STUDENT, course: { $ne: "" } }),
     Student.aggregate<Group>([
-      { $match: { course: { $ne: "" } } },
+      { $match: { ...VISIBLE_STUDENT, course: { $ne: "" } } },
       { $group: { _id: "$course", count: { $sum: 1 } } },
       { $sort: { count: -1 } },
       { $limit: 8 },
@@ -169,6 +176,7 @@ export default async function DashboardPage({
       { $group: { _id: null, total: { $sum: "$amountPaid" } } },
     ]),
     Student.aggregate<Group>([
+      { $match: VISIBLE_STUDENT },
       {
         $group: {
           _id: null,
@@ -192,7 +200,7 @@ export default async function DashboardPage({
       },
     ]),
     Student.aggregate<Group>([
-      { $match: { admissionDate: { $gte: rangeStart, $lt: rangeEnd } } },
+      { $match: { ...VISIBLE_STUDENT, admissionDate: { $gte: rangeStart, $lt: rangeEnd } } },
       {
         $group: {
           _id: {
@@ -213,14 +221,15 @@ export default async function DashboardPage({
       },
       { $sort: { _id: 1 } },
     ]),
-    Student.find({})
+    Student.find(VISIBLE_STUDENT)
       .sort({ admissionDate: -1, dateOfAdmission: -1, createdAt: -1 })
       .limit(200)
       .select(
-        "_id stCode cleanName fullName course admissionDate dateOfAdmission createdAt totalFee totalFeesPaid totalPaid dueAmount feeStatus",
+        "_id stCode cleanName fullName course courseName currentCourse admissionDate dateOfAdmission createdAt totalFee totalFeesPaid totalPaid dueAmount feeStatus",
       )
       .lean(),
     Student.find({
+      ...VISIBLE_STUDENT,
       $or: [
         { feePaymentsCount: 0 },
         { feePaymentsCount: { $exists: false } },
@@ -234,6 +243,7 @@ export default async function DashboardPage({
       )
       .lean(),
     Student.find({
+      ...VISIBLE_STUDENT,
       $or: [
         { isProfileComplete: false },
         { isProfileComplete: { $exists: false } },
@@ -251,7 +261,10 @@ export default async function DashboardPage({
       .limit(200)
       .lean(),
     detailStart && detailEnd
-      ? Student.find({ admissionDate: { $gte: detailStart, $lt: detailEnd } })
+      ? Student.find({
+          ...VISIBLE_STUDENT,
+          admissionDate: { $gte: detailStart, $lt: detailEnd },
+        })
           .sort({ admissionDate: 1, stCode: 1 })
           .limit(10000)
           .select(
@@ -353,7 +366,9 @@ export default async function DashboardPage({
         id: String(student._id),
         stCode: String(student.stCode ?? ""),
         name: String(student.cleanName || student.fullName || "Name not recorded"),
-        course: String(student.course ?? ""),
+        course: String(
+          student.course || student.courseName || student.currentCourse || "",
+        ),
         admissionDate: iso(student.admissionDate ?? student.dateOfAdmission ?? student.createdAt),
         totalFee,
         feesPaid,

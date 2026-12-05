@@ -75,12 +75,12 @@ export async function GET(request: Request) {
     }
 
     if (type === "nofees" || type === "all") {
-      const rows = await Student.find({ $or: [{ feePaymentsCount: 0 }, { feePaymentsCount: { $exists: false } }, { hasFeesMapped: false }] }).sort({ admissionDate: -1 }).limit(2000).select("stCode cleanName fullName course admissionDate primaryPhone studentMobile").lean();
+      const rows = await Student.find({ status: { $ne: "ARCHIVED" }, archived: { $ne: true }, $or: [{ feePaymentsCount: 0 }, { feePaymentsCount: { $exists: false } }, { hasFeesMapped: false }] }).sort({ admissionDate: -1 }).limit(2000).select("stCode cleanName fullName course admissionDate primaryPhone studentMobile").lean();
       specs.push({ name: "No Fees", title: "RCLD · Students With No Fees", headers: ["St_Code", "Student", "Course", "D_O_A", "Phone"], rows: rows.map((row) => [text(row.stCode), text(row.cleanName || row.fullName), text(row.course), date(row.admissionDate), text(row.primaryPhone || row.studentMobile)]) });
     }
 
     if (type === "incomplete" || type === "all") {
-      const rows = await Student.find({ $or: [{ isProfileComplete: false }, { isProfileComplete: { $exists: false } }, { dataIssues: { $exists: true, $ne: [] } }] }).sort({ admissionDate: -1 }).limit(2000).select("stCode cleanName fullName fatherName address qualification formNo gender dob phones primaryPhone studentMobile missingFields dataIssues admissionDate").lean();
+      const rows = await Student.find({ status: { $ne: "ARCHIVED" }, archived: { $ne: true }, $or: [{ isProfileComplete: false }, { isProfileComplete: { $exists: false } }, { dataIssues: { $exists: true, $ne: [] } }] }).sort({ admissionDate: -1 }).limit(2000).select("stCode cleanName fullName fatherName address qualification formNo gender dob phones primaryPhone studentMobile missingFields dataIssues admissionDate").lean();
       specs.push({ name: "Incomplete Data", title: "RCLD · Insufficient Student Data", headers: ["St_Code", "Student", "Father", "Address", "Qualification", "Form No", "Gender", "D_O_B", "Phone", "Missing fields", "Data issues", "D_O_A"], rows: rows.map((row) => [text(row.stCode), text(row.cleanName || row.fullName), text(row.fatherName), text(row.address), text(row.qualification), text(row.formNo), text(row.gender), date(row.dob), text(row.primaryPhone || row.studentMobile), (Array.isArray(row.missingFields) ? row.missingFields : []).join(", "), (Array.isArray(row.dataIssues) ? row.dataIssues : []).join(", "), date(row.admissionDate)]) });
     }
 

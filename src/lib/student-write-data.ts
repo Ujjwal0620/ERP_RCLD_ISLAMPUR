@@ -10,7 +10,7 @@ export const STUDENT_STRING_FIELDS = [
   "permanentPoliceStation", "permanentDistrict", "permanentState", "permanentPin",
   "permanentNearestLandmark", "declarationPlace", "courseName", "courseCode", "course",
   "currentCourse", "batch", "feeStatus", "status", "studentNumber",
-  "qualification", "sourceQualification", "idCardNumber", "stCode", "currentStCode"
+  "qualification", "sourceQualification", "idCardNumber", "stCode", "currentStCode", "regnNo"
 ] as const;
 
 export const STUDENT_DATE_FIELDS = [
@@ -39,15 +39,54 @@ export function normalizeDateInput(value: unknown): Date | null {
 
 const hasText = (value: unknown) => value !== undefined && value !== null && String(value).trim() !== "";
 
-export function pickStudentWriteData(body: Record<string, unknown>) {
+type PickOptions = {
+  /**
+   * When true, fields explicitly present in the body are written even when
+   * empty, so an edit can clear a value instead of silently keeping the old
+   * one. Create flows keep the default (ignore blanks).
+   */
+  allowClear?: boolean;
+};
+
+export function pickStudentWriteData(
+  body: Record<string, unknown>,
+  options: PickOptions = {},
+) {
   const data: Record<string, unknown> = {};
+  const allowClear = options.allowClear === true;
   const get = (key: string) => body[key];
   const first = (...keys: string[]) => keys.map(get).find(hasText);
 
   for (const key of STUDENT_STRING_FIELDS) {
     const value = get(key);
     if (hasText(value)) data[key] = String(value).trim();
+    else if (allowClear && value !== undefined && value !== null)
+      data[key] = String(value).trim();
   }
+
+  // The record keeps several historical aliases of the same value. Update all
+  // of them together so lists, search, dashboard and prints cannot keep showing
+  // a stale name/father/course from one of the old columns.
+  if (["fullName", "studentName", "applicantName"].some((key) => get(key) !== undefined)) {
+    const name = String(data.fullName ?? data.studentName ?? data.applicantName ?? "").trim();
+    data.fullName = name;
+    data.studentName = name;
+    data.applicantName = name;
+    data.cleanName = name;
+  }
+  if (get("fatherName") !== undefined || get("fatherOrHusbandName") !== undefined) {
+    const father = String(data.fatherOrHusbandName ?? data.fatherName ?? "").trim();
+    data.fatherName = father;
+    data.fatherOrHusbandName = father;
+  }
+  if (["courseName", "course", "currentCourse"].some((key) => get(key) !== undefined)) {
+    const course = String(data.courseName ?? data.course ?? data.currentCourse ?? "").trim();
+    data.courseName = course;
+    data.course = course;
+    data.currentCourse = course;
+  }
+  if (hasText(data.gender) && !hasText(data.sex)) data.sex = data.gender;
+  if (hasText(data.sex) && !hasText(data.gender)) data.gender = data.sex;
   const fullName = first("fullName", "studentName", "applicantName", "name");
   if (fullName) data.fullName = String(fullName).trim();
   const fatherName = first("fatherName", "fatherOrHusbandName", "guardianName");
@@ -64,10 +103,18 @@ export function pickStudentWriteData(body: Record<string, unknown>) {
   if (declarationDate) data.declarationDate = String(declarationDate).trim();
 
   for (const key of STUDENT_DATE_FIELDS) {
-    const value = first(key, key === "dateOfBirth" ? "dob" : key === "admissionDate" ? "dateOfAdmission" : key);
+    const fallbackKey = key === "dateOfBirth" ? "dob" : key === "admissionDate" ? "dateOfAdmission" : key;
+    const value = get(key) !== undefined ? get(key) : get(fallbackKey);
     const normalized = normalizeDateInput(value);
     if (normalized) data[key] = normalized;
+    else if (allowClear && get(key) !== undefined) data[key] = null;
   }
+  // The edit forms write the modern columns; keep the legacy duplicates equal
+  // to them so every page (some read `dob`, some `dateOfBirth`) agrees.
+  if (data.dateOfBirth !== undefined) data.dob = data.dateOfBirth;
+  else if (data.dob !== undefined) data.dateOfBirth = data.dob;
+  if (data.admissionDate !== undefined) data.dateOfAdmission = data.admissionDate;
+  else if (data.dateOfAdmission !== undefined) data.admissionDate = data.dateOfAdmission;
   for (const key of STUDENT_NUMBER_FIELDS) {
     const value = get(key);
     if (hasText(value) && Number.isFinite(Number(value))) data[key] = Number(value);

@@ -14,19 +14,20 @@ export async function GET() {
     await requirePermission("students.read");
     await connectToDatabase();
 
+    const VISIBLE_STUDENT = { status: { $ne: "ARCHIVED" }, archived: { $ne: true } };
     const [totalStudents, totalCollected, recent, courses, noFees, incomplete] = await Promise.all([
-      Student.countDocuments({ status: { $ne: "ARCHIVED" } }),
+      Student.countDocuments(VISIBLE_STUDENT),
       FeePayment.aggregate<{ total: number }>([
         { $group: { _id: null, total: { $sum: "$amountPaid" } } }
       ]),
-      Student.find({})
+      Student.find(VISIBLE_STUDENT)
         .sort({ admissionDate: -1, dateOfAdmission: -1, createdAt: -1 })
         .limit(200)
         .select("_id stCode normalizedStCode studentNumber regnNo cleanName fullName course admissionDate dateOfAdmission createdAt totalFee totalFeesPaid totalPaid dueAmount feeStatus feePaymentsCount")
         .lean(),
-      Student.distinct("course", { course: { $ne: "" } }),
-      Student.countDocuments({ $or: [{ feePaymentsCount: 0 }, { feePaymentsCount: { $exists: false } }] }),
-      Student.countDocuments({ isProfileComplete: false })
+      Student.distinct("course", { ...VISIBLE_STUDENT, course: { $ne: "" } }),
+      Student.countDocuments({ ...VISIBLE_STUDENT, $or: [{ feePaymentsCount: 0 }, { feePaymentsCount: { $exists: false } }] }),
+      Student.countDocuments({ ...VISIBLE_STUDENT, isProfileComplete: false })
     ]);
 
     const recentAdmissions = recent.map((student) => {

@@ -30,6 +30,7 @@ import PrintButton from "@/components/PrintButton";
 import { buildStudentFeeSummary } from "@/lib/fees/student-fee-summary";
 import { buildStudentFeeLedger } from "@/lib/fees/student-fee-ledger";
 import { normalizeFeePayment } from "@/lib/fees/fee-ledger";
+import { recalculateStudentFees } from "@/lib/import/fee-aggregate";
 import {
   DEFAULT_FEE_CONFIG,
   buildMonthlyPaymentStatus,
@@ -182,51 +183,6 @@ export default async function StudentProfilePage({
     FeeWaiver.find({ studentId: raw._id }).sort({ monthKey: 1 }).lean(),
   ]);
 
-  const ledger: LedgerRow[] = feePayments.map((payment) => {
-    const normalized = normalizeFeePayment(payment as never, {
-      legacyFallback: String(payment.source ?? "")
-        .toUpperCase()
-        .includes("IMPORT")
-        ? "installment"
-        : "other",
-    });
-    return {
-      id: String(payment._id),
-      mrNo: String(payment.mrNo ?? ""),
-      paymentDate: new Date(payment.paymentDate).toISOString(),
-      amountPaid: Number(payment.amountPaid ?? 0),
-      course: String(payment.course ?? ""),
-      source: String(payment.source ?? "")
-        .toLowerCase()
-        .includes("manual")
-        ? "Manual"
-        : "Excel Import",
-      admissionFee: normalized.admissionFee,
-      installmentFee: normalized.installmentFee,
-      otherFees: normalized.otherFees,
-      otherFeesTotal: normalized.otherFeesTotal,
-      breakup: {
-        admissionFee: normalized.admissionFee,
-        installment: normalized.installmentFee,
-        registrationFee: normalized.otherFees.registrationFee,
-        idCardFee: normalized.otherFees.idCard,
-        labCharge: normalized.otherFees.labCharge,
-        lateFine: normalized.otherFees.lateFine,
-        examFee: normalized.otherFees.examFee,
-        kits: normalized.otherFees.kits,
-        certificateCorrection: normalized.otherFees.certificateCorrection,
-        other: normalized.otherFees.legacyOther,
-      },
-      installmentMonth: String(payment.installmentMonth ?? ""),
-      paymentMode:
-        normalized.paymentMode === "UNKNOWN" ? "" : normalized.paymentMode,
-      referenceNumber: String(payment.referenceNumber ?? ""),
-      transactionId: String(
-        payment.transactionId ?? payment.referenceNumber ?? "",
-      ),
-      note: String(payment.note ?? ""),
-    };
-  });
   const legacyTotal = legacyPayments.reduce(
     (sum, entry) =>
       sum +
@@ -237,6 +193,17 @@ export default async function StudentProfilePage({
           : 0),
     0,
   );
+  const profilePhones = [
+    ...(Array.isArray(raw.phones) ? raw.phones : []),
+    ...(Array.isArray(raw.phoneNumbers) ? raw.phoneNumbers : []),
+    raw.primaryPhone,
+    raw.mobileNumber,
+    raw.studentMobile,
+    raw.phone,
+    raw.guardianContactNumber,
+  ]
+    .map((phone) => String(phone ?? "").trim())
+    .filter((phone, index, all) => Boolean(phone) && all.indexOf(phone) === index);
   const admDate = raw.admissionDate ?? raw.dateOfAdmission ?? null;
   const courseValue = String(raw.course || raw.courseName || "");
   const masterTotal =
@@ -262,7 +229,63 @@ export default async function StudentProfilePage({
     importedPayments: feePayments as never,
     manualPayments: (feePlan?.payments ?? []) as never,
     masterTotal,
+    stCode: resolvedCode,
   });
+  const ledger: LedgerRow[] = feeSummary.receipts.map((receipt) => ({
+    id: receipt.id,
+    feePaymentId: receipt.feePaymentId || "",
+    planPaymentId: receipt.planPaymentId || "",
+    mrNo: receipt.mrNo,
+    paymentDate: receipt.paymentDate ?? "",
+    amountPaid: receipt.amount,
+    course: receipt.course || courseValue,
+    source: receipt.source === "MANUAL" ? "Manual" : "Excel Import",
+    admissionFee: receipt.admissionFeePaid,
+    installmentFee: receipt.installmentFeePaid,
+    otherFees: {
+      registrationFee: receipt.otherFees.registrationFee,
+      labCharge: receipt.otherFees.labCharge,
+      lateFine: receipt.otherFees.lateFine,
+      idCard: receipt.otherFees.idCard,
+      examFee: receipt.otherFees.examFee,
+      kits: receipt.otherFees.kits,
+      certificateCorrection: receipt.otherFees.certificateCorrection,
+    },
+    otherFeesTotal: receipt.otherFeesTotal,
+    breakup: {
+      admissionFee: receipt.admissionFeePaid,
+      installment: receipt.installmentFeePaid,
+      registrationFee: receipt.otherFees.registrationFee,
+      idCardFee: receipt.otherFees.idCard,
+      labCharge: receipt.otherFees.labCharge,
+      lateFine: receipt.otherFees.lateFine,
+      examFee: receipt.otherFees.examFee,
+      kits: receipt.otherFees.kits,
+      certificateCorrection: receipt.otherFees.certificateCorrection,
+      other: receipt.otherFees.legacyOther,
+    },
+    installmentMonth: receipt.installmentMonth,
+    paymentMode:
+      receipt.paymentMode === "UNKNOWN" ? "" : receipt.paymentMode,
+    referenceNumber: receipt.referenceNumber,
+    transactionId: receipt.referenceNumber,
+    note: receipt.note,
+  }));
+  // Direct database edits leave the student's cached fee totals stale. Heal
+  // them on profile view so receipts, counts and dues agree with the ledger.
+  if (
+    feeSummary.receipts.length !== Number(raw.feePaymentsCount ?? 0) ||
+    Math.abs(feeSummary.totalCollected - Number(raw.totalFeesPaid ?? 0)) > 0.5 ||
+    Math.abs(feeSummary.due - Number(raw.dueAmount ?? 0)) > 0.5
+  ) {
+    await recalculateStudentFees(raw._id);
+    raw.totalFeesPaid = feeSummary.totalCollected;
+    raw.totalPaid = feeSummary.totalCollected;
+    raw.dueAmount = feeSummary.due;
+    raw.feePaymentsCount = feeSummary.receipts.length;
+    raw.hasFeesMapped = feeSummary.receipts.length > 0;
+    raw.feeStatus = feeSummary.feeStatus;
+  }
   const feeRule = resolveCourseFee(courseValue, masterTotal);
 
   const monthlyConfig = {
@@ -581,9 +604,9 @@ export default async function StudentProfilePage({
                 </div>
                 <div>
                   <dt>Phone numbers</dt>
-                  <dd className={!raw.primaryPhone ? "flagged-field" : ""}>
-                    {Array.isArray(raw.phones) && raw.phones.length
-                      ? raw.phones.map((phone) => (
+                  <dd className={!profilePhones.length ? "flagged-field" : ""}>
+                    {profilePhones.length
+                      ? profilePhones.map((phone) => (
                           <span key={String(phone)} className="phone-links">
                             <a href={`tel:${phone}`}>{String(phone)}</a>
                             <a

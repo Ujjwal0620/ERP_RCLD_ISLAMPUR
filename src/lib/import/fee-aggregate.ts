@@ -77,7 +77,8 @@ export async function recalculateStudentFees(studentId: unknown): Promise<void> 
       : null,
     importedPayments: imported as never,
     manualPayments: (plan?.payments ?? []) as never,
-    masterTotal
+    masterTotal,
+    stCode
   });
 
   const courseFeeTotal = summary.courseFeeTotal || toNumber(student.totalFee) || toNumber(student.fee);

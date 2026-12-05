@@ -34,11 +34,11 @@ export function normalizeEnclosures(input: unknown) {
   };
 }
 
-export function normalizeQualifications(input: unknown): QualificationRow[] {
+export function normalizeQualifications(input: unknown, maxRows = 1): QualificationRow[] {
   const blank = (): QualificationRow => ({ examCourse: "", collegeInstitute: "", boardUniversity: "", year: "", percentage: "" });
   const hasValue = (row: QualificationRow) => Object.values(row).some((entry) => entry.trim() !== "");
   if (Array.isArray(input) && input.length) {
-    const rows = input.slice(0, 3).map(row => {
+    const rows = input.slice(0, Math.max(1, Math.min(maxRows, 5))).map(row => {
       const item = record(row);
       return {
         examCourse: value(item.examCourse, item.course, item.qualification),
@@ -48,7 +48,7 @@ export function normalizeQualifications(input: unknown): QualificationRow[] {
         percentage: value(item.percentage)
       };
     }).filter(hasValue);
-    return rows.length ? [rows[0]] : [blank()];
+    return rows.length ? rows : [blank()];
   }
   const item = record(input);
   const examCourse = value(item.examCourse, item.qualification, item.sourceQualification);
@@ -93,7 +93,7 @@ export function toPrintableStudent(raw: unknown, enrollment: unknown = null, ide
     sex: gender,
     gender,
     nationality: value(student.nationality, "Indian"),
-    aadhaarNumber: value(student.aadhaarNumber, student.aadhaarNo, student.idNumber, student.idCardNumber),
+    aadhaarNumber: value(student.aadhaarNumber, student.aadhaarNo, student.aadharNo, student.aadharNumber),
     aecCode: value(student.aecCode, "RCLD/ISL-001"),
     regnNo: value(student.regnNo, identifierCode, master.currentStCode, student.studentNumber),
     masterProfile: {
@@ -153,7 +153,7 @@ export function toPrintableStudent(raw: unknown, enrollment: unknown = null, ide
     altPhone: value(student.altPhone),
     whatsappNumber: value(student.whatsappNumber, student.whatsapp),
     email: value(student.email),
-    qualifications: normalizeQualifications(student.qualifications ?? student),
+    qualifications: normalizeQualifications(student.qualifications ?? student, 5),
     qualification: value(student.qualification, student.sourceQualification),
     enclosures: normalizeEnclosures(student.enclosures),
     photoUrl,

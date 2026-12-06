@@ -31,8 +31,43 @@ async function findStudent(id: string) {
   }
   if (!code) return null;
   return Student.findOne({
-    $or: [{ stCode: code }, { normalizedStCode: code }, { studentNumber: code }]
+    $or: [
+      { stCode: code },
+      { currentStCode: code },
+      { normalizedStCode: code },
+      { studentNumber: code },
+      { enrollmentNo: code },
+      { regnNo: code },
+      { studentCode: code },
+      { registrationNoHo: code },
+      { formNo: code }
+    ]
   }).lean();
+}
+
+// Imported/legacy student profiles use several registration-code field names.
+// Always produce a deterministic non-empty internal key for fee records when
+// a profile has no registration number, using its Mongo id as the final fallback.
+function resolveStudentFeeCode(student: Record<string, unknown> & { _id: unknown }): string {
+  const candidates = [
+    student.stCode,
+    student.currentStCode,
+    student.normalizedStCode,
+    student.studentNumber,
+    student.enrollmentNo,
+    student.regnNo,
+    student.studentCode,
+    student.registrationNoHo,
+    student.formNo,
+    student.formNumber,
+    student.idCardNumber
+  ];
+  for (const candidate of candidates) {
+    const code = normalizeFeeStCode(candidate);
+    if (code) return code;
+  }
+  const id = String(student._id ?? "").replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+  return id ? `ST-${id}` : "";
 }
 
 type RawItem = {
@@ -76,10 +111,10 @@ export async function GET(_request: Request, { params }: Params) {
     const student = await findStudent(id);
     if (!student) return NextResponse.json({ ok: false, error: "STUDENT_NOT_FOUND" }, { status: 404 });
 
-    const stCode = normalizeFeeStCode(student.stCode || student.normalizedStCode || student.studentNumber);
+    const stCode = resolveStudentFeeCode(student as unknown as Record<string, unknown> & { _id: unknown });
     const course = String(student.course || student.courseName || "");
     const [plan, imported, masterTotal] = await Promise.all([
-      StudentFee.findOne({ stCode }).lean(),
+      StudentFee.findOne({ $or: [{ studentId: student._id }, { stCode }, { normalizedStCode: stCode }] }).lean(),
       FeePayment.find({
         $or: [{ normalizedStCode: stCode }, { stCode }, { studentId: student._id }]
       })
@@ -168,7 +203,7 @@ export async function POST(request: Request, { params }: Params) {
 
     const body = await request.json().catch(() => ({})) as Record<string, unknown>;
     const action = String(body.action ?? "payment");
-    const stCode = normalizeFeeStCode(student.stCode || student.normalizedStCode || student.studentNumber);
+    const stCode = resolveStudentFeeCode(student as unknown as Record<string, unknown> & { _id: unknown });
     const course = String(body.course || student.course || student.courseName || "");
     const masterTotal = await masterTotalForCourse(course);
 

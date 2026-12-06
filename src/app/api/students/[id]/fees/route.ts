@@ -235,6 +235,17 @@ export async function POST(request: Request, { params }: Params) {
       }
     }
 
+    // Legacy fee plans can be found by studentId even when their required
+    // stCode was never populated. Repair the existing document before ANY
+    // save (both plan edits and receipt entries), otherwise Mongoose rejects
+    // it with "StudentFee validation failed: stCode is required".
+    if (!stCode) {
+      return NextResponse.json({ ok: false, error: "STUDENT_REGISTRATION_CODE_UNRESOLVED" }, { status: 422 });
+    }
+    if (!plan.stCode || !String(plan.stCode).trim()) plan.stCode = stCode;
+    if (!plan.normalizedStCode || !String(plan.normalizedStCode).trim()) plan.normalizedStCode = stCode;
+    if (!plan.studentId) plan.studentId = student._id as never;
+
     if (action === "plan") {
       const rule = resolveCourseFee(course, masterTotal);
       const courseFeeTotal = Number(body.courseFeeTotal ?? plan.courseFeeTotal ?? rule.totalFee);

@@ -172,15 +172,32 @@ export async function POST(request: Request, { params }: Params) {
     const course = String(body.course || student.course || student.courseName || "");
     const masterTotal = await masterTotalForCourse(course);
 
-    let plan = await StudentFee.findOne({ stCode });
+    // Older fee plans may have a stale/missing stCode but still carry the
+    // student's ObjectId. Look up by both stable identity and registration
+    // code so we never create a second StudentFee for the same student.
+    let plan = await StudentFee.findOne({
+      $or: [{ studentId: student._id }, { stCode }, { normalizedStCode: stCode }]
+    });
     if (!plan) {
-      plan = await StudentFee.create({
-        studentId: student._id,
-        stCode,
-        normalizedStCode: stCode,
-        course,
-        courseFeeTotal: Number(student.totalFee ?? student.fee ?? 0) || resolveCourseFee(course, masterTotal).totalFee
-      });
+      try {
+        plan = await StudentFee.create({
+          studentId: student._id,
+          stCode,
+          normalizedStCode: stCode,
+          course,
+          courseFeeTotal: Number(student.totalFee ?? student.fee ?? 0) || resolveCourseFee(course, masterTotal).totalFee
+        });
+      } catch (createError) {
+        // Protect against simultaneous receipt requests: another request may
+        // have inserted the unique student fee account after our first lookup.
+        if (!(createError instanceof Error && "code" in createError && createError.code === 11000)) {
+          throw createError;
+        }
+        plan = await StudentFee.findOne({
+          $or: [{ studentId: student._id }, { stCode }, { normalizedStCode: stCode }]
+        });
+        if (!plan) throw createError;
+      }
     }
 
     if (action === "plan") {

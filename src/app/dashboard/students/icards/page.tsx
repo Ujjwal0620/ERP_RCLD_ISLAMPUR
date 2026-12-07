@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { requirePermission } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
 import { STUDENT_LIST_FIELDS, studentDownloadedFilter, studentSearchFilter, toIdCardStudents } from "@/lib/id-card-data";
+import { getCourseOptions } from "@/lib/course-options";
 import { studentIdCardSortPipeline } from "@/lib/student-sort";
 import StudentICardsClient from "@/components/id-card/StudentICardsClient";
 import Student from "@/models/Student";
@@ -39,12 +40,10 @@ export default async function StudentICardsPage({ searchParams }: { searchParams
   if (Object.keys(downloadClause).length) clauses.push(downloadClause);
   if (clauses.length) filter.$and = clauses;
 
-  const [count, enrolledCourses, directCourses] = await Promise.all([
+  const [count, courseOptions] = await Promise.all([
     Student.countDocuments(filter),
-    Enrollment.distinct("courseNameSnapshot", { status: "ACTIVE" }),
-    Student.distinct("courseName", { status: { $ne: "ARCHIVED" } })
+    getCourseOptions(),
   ]);
-  const courseOptions = [...new Set([...enrolledCourses, ...directCourses].filter(Boolean).map(String))].sort((a, b) => a.localeCompare(b));
   const pages = Math.max(1, Math.ceil(count / limit));
   const page = Math.min(requestedPage, pages);
   const students = await Student.aggregate(studentIdCardSortPipeline(filter, (page - 1) * limit, limit, STUDENT_LIST_FIELDS));

@@ -15,6 +15,8 @@ const schema = new Schema({
 }, { timestamps: true, strict: "throw" });
 
 schema.index({ studentId: 1, createdAt: -1 });
+schema.index({ studentId: 1, status: 1 }, { name: "enrollment_student_status" });
+schema.index({ status: 1, courseNameSnapshot: 1 }, { name: "enrollment_active_course" });
 schema.index({ registrationCode: 1 }, { unique: true, sparse: true });
 
 export type EnrollmentDocument = InferSchemaType<typeof schema>;

@@ -1,4 +1,5 @@
 import { SignJWT, jwtVerify } from "jose";
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { getEnv } from "@/lib/env";
 import { connectToDatabase } from "@/lib/db";
@@ -40,7 +41,10 @@ export async function verifySessionToken(token: string) {
   return { userId: payload.sub, sessionVersion: payload.sv, role: payload.role };
 }
 
-export async function getCurrentUser() {
+// `cache` de-duplicates the session lookup inside one request. The dashboard
+// layout and the page underneath both call this; without the cache that meant
+// two identical User queries (and two JWT verifications) per navigation.
+export const getCurrentUser = cache(async () => {
   const jar = await cookies();
   const token = jar.get(SESSION_COOKIE)?.value;
   if (!token) return null;
@@ -54,7 +58,7 @@ export async function getCurrentUser() {
   } catch {
     return null;
   }
-}
+});
 
 export async function requireUser() {
   const user = await getCurrentUser();

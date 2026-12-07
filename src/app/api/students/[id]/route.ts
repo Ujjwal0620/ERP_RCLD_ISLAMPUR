@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import mongoose from "mongoose";
 import { requirePermission } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
+import { writeDeletionBackup } from "@/lib/data-safety";
 import { recalculateStudentFees } from "@/lib/import/fee-aggregate";
 import { normalizeStudentRecord } from "@/lib/id-card-data";
 import { pickStudentWriteData } from "@/lib/student-write-data";
@@ -133,6 +134,21 @@ async function updateStudent(request: Request, { params }: { params: Promise<{ i
           identifier.code = nextCode;
           identifier.normalizedCode = nextCode;
           await identifier.save();
+          const replacedIdentifiers = await StudentIdentifier.find({
+            studentId: existing._id,
+            normalizedCode: previousCode,
+            _id: { $ne: identifier._id },
+          }).lean();
+          if (replacedIdentifiers.length) {
+            // Renumbering replaces the old registration identifiers. Keep a
+            // snapshot so an accidental rename can always be undone.
+            await writeDeletionBackup({
+              area: "student-identifier-reassignment",
+              requestedBy: actor.id,
+              filters: { studentId: String(existing._id), previousCode, nextCode },
+              documents: { identifiers: replacedIdentifiers },
+            });
+          }
           await StudentIdentifier.deleteMany({
             studentId: existing._id,
             normalizedCode: previousCode,

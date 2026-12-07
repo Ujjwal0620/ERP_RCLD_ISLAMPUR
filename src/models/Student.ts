@@ -160,6 +160,8 @@ schema.set("toJSON", { virtuals: true, versionKey: false });
 schema.index({ fullName: "text", studentName: "text", applicantName: "text", cleanName: "text", fatherName: "text", fatherOrHusbandName: "text", studentNumber: "text", aadhaarNumber: "text", mobileNumber: "text", primaryPhone: "text", email: "text", courseName: "text", course: "text", batch: "text", formNo: "text", stCode: "text" });
 schema.index({ idCardSerial: 1, _id: 1 });
 schema.index({ admissionDate: -1, stCodeNumeric: -1 });
+schema.index({ admissionDate: -1, dateOfAdmission: -1, createdAt: -1 }, { name: "student_recent_feed" });
+schema.index({ status: 1, archived: 1, admissionDate: -1, createdAt: -1 }, { name: "student_visible_recent" });
 schema.index({ course: 1 });
 schema.index({ dataStatus: 1 });
 schema.index({ hasFeesMapped: 1 });

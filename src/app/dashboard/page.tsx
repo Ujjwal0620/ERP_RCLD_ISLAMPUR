@@ -1,13 +1,13 @@
 import Link from "next/link";
 import { requirePermission } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
-import { ensureCanonicalIndexes } from "@/lib/ensure-indexes";
 import { formatINR, formatNumber } from "@/lib/format";
 import { endOfIstDayExclusive, endOfIstMonthExclusive, endOfIstYearExclusive, startOfIstDay, startOfIstMonth, startOfIstYear } from "@/lib/ist-date";
 import DashboardAuditClient, {
   type ConflictRow,
   type StudentAuditRow,
 } from "@/components/dashboard/DashboardAuditClient";
+import DailyReportPanel from "@/components/dashboard/DailyReportPanel";
 import DashboardExportPanel from "@/components/dashboard/DashboardExportPanel";
 import DashboardPeriodPicker from "@/components/dashboard/DashboardPeriodPicker";
 import DashboardRangePanel, {
@@ -57,7 +57,6 @@ export default async function DashboardPage({
   } catch {
     return <div className="notice-panel">Access restricted.</div>;
   }
-  await ensureCanonicalIndexes();
   await connectToDatabase();
   const params = await searchParams;
   const now = new Date();
@@ -454,6 +453,8 @@ export default async function DashboardPage({
       </div>
 
       <DashboardExportPanel />
+
+      <DailyReportPanel />
 
       <div className="notice-panel known-conflicts">
         <b>Data migration tip — duplicate registration numbers</b>

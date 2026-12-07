@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import mongoose from "mongoose";
 import { requirePermission } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
+import { writeDeletionBackup } from "@/lib/data-safety";
 import { recalculateStudentFees } from "@/lib/import/fee-aggregate";
 import { normalizeStCode } from "@/lib/import/canonical";
 import { normalizeReceiptNo } from "@/lib/fees/student-fee-summary";
@@ -25,7 +26,7 @@ type ReceiptInput = {
  */
 export async function POST(request: Request) {
   try {
-    await requirePermission("students.update");
+    const user = await requirePermission("students.update");
     const body = (await request.json().catch(() => ({}))) as {
       stCode?: unknown;
       receipts?: ReceiptInput[];
@@ -74,36 +75,67 @@ export async function POST(request: Request) {
         { stCode, normalizedMrNo: { $in: mrNos } },
         { normalizedStCode: stCode, normalizedMrNo: { $in: mrNos } },
       );
-    const feeResult = feeFilters.length
-      ? await FeePayment.deleteMany({ $or: feeFilters })
-      : { deletedCount: 0 };
+    const feeFilter = feeFilters.length ? { $or: feeFilters } : null;
 
     const planConditions: Record<string, unknown>[] = [];
     if (planIds.length) planConditions.push({ _id: { $in: planIds } });
     if (mrNos.length) planConditions.push({ normalizedMrNo: { $in: mrNos } });
     if (rawMrNos.length) planConditions.push({ receiptNo: { $in: rawMrNos } });
 
+    const planFilter = {
+      $or: [
+        { stCode },
+        { normalizedStCode: stCode },
+        ...(student ? [{ studentId: student._id }] : []),
+      ],
+    };
+    const ledgerReceiptNumbers = [...new Set([...rawMrNos, ...mrNos])];
+    const ledgerFilter =
+      student && ledgerReceiptNumbers.length
+        ? {
+            studentId: student._id,
+            receiptNumber: { $in: ledgerReceiptNumbers },
+          }
+        : null;
+
+    // Snapshot the receipts, plan copies and legacy ledger rows before removal.
+    // If the backup cannot be written the route throws before deleting anything.
+    const [feeDocs, planDocs, ledgerDocs] = await Promise.all([
+      feeFilter ? FeePayment.find(feeFilter).lean() : Promise.resolve([]),
+      planConditions.length
+        ? StudentFee.find(planFilter).lean()
+        : Promise.resolve([]),
+      ledgerFilter
+        ? FeeLedgerEntry.find(ledgerFilter).lean()
+        : Promise.resolve([]),
+    ]);
+
+    await writeDeletionBackup({
+      area: "fee-receipts",
+      requestedBy: user.id,
+      filters: { stCode, feeIds, planIds, mrNos, rawMrNos },
+      documents: {
+        feePayments: feeDocs,
+        studentFeePlans: planDocs,
+        legacyLedgerEntries: ledgerDocs,
+      },
+    });
+
+    const feeResult = feeFilter
+      ? await FeePayment.deleteMany(feeFilter)
+      : { deletedCount: 0 };
+
     const planResult = planConditions.length
-      ? await StudentFee.updateMany(
-          {
-            $or: [
-              { stCode },
-              { normalizedStCode: stCode },
-              ...(student ? [{ studentId: student._id }] : []),
-            ],
-          },
-          { $pull: { payments: { $or: planConditions } } },
-        )
+      ? await StudentFee.updateMany(planFilter, {
+          $pull: { payments: { $or: planConditions } },
+        })
       : { modifiedCount: 0 };
 
     // Imported receipts are mirrored in the legacy ledger as well. Remove
     // those rows so a deleted receipt cannot reappear in the ledger list.
     let legacyDeleted = 0;
-    if (student && (rawMrNos.length || mrNos.length)) {
-      const legacyResult = await FeeLedgerEntry.collection.deleteMany({
-        studentId: student._id,
-        receiptNumber: { $in: [...new Set([...rawMrNos, ...mrNos])] },
-      });
+    if (ledgerFilter) {
+      const legacyResult = await FeeLedgerEntry.collection.deleteMany(ledgerFilter);
       legacyDeleted = legacyResult.deletedCount ?? 0;
     }
 

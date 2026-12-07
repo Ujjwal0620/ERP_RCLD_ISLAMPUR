@@ -1,0 +1,5 @@
+#!/bin/sh
+# Refresh the auto-inventory in PROJECT_CONTEXT.md and stage it when the
+# commit touches source, models, routes, scripts or project configuration.
+set -e
+node scripts/update-project-context.mjs --staged

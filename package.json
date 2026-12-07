@@ -6,11 +6,17 @@
     "node": ">=20.9.0"
   },
   "scripts": {
-    "dev": "next dev",
+    "predev": "node scripts/update-project-context.mjs --soft",
+    "dev": "next dev --turbopack",
+    "dev:webpack": "next dev",
+    "prebuild": "node scripts/update-project-context.mjs --soft",
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
+    "context:update": "node scripts/update-project-context.mjs",
+    "context:check": "node scripts/update-project-context.mjs --check",
+    "hooks:install": "node scripts/install-git-hooks.mjs",
     "bootstrap:admin": "tsx scripts/bootstrap-super-admin.ts",
     "test:timetable": "tsx scripts/test-timetable.ts",
     "test:student-import": "tsx scripts/test-student-import.ts",

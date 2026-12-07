@@ -12,6 +12,7 @@ import {
   buildPaymentListRow,
   type PaymentListRow,
 } from "@/lib/export/payment-list-export";
+import { mapAdmissionRow } from "@/lib/reports/admission-payment-report";
 import FeePayment from "@/models/FeePayment";
 import Student from "@/models/Student";
 
@@ -92,31 +93,11 @@ export async function GET(request: Request) {
       return NextResponse.json({ ok: false, error: "NO_RECORDS", from, to }, { status: 404 });
     }
 
-    const admissionRows: AdmissionExportRow[] = students.map((student) => ({
-      stCode: text(student.stCode),
-      name: text(
-        student.cleanName || student.fullName || student.studentName || student.applicantName || student.rawName,
-      ),
-      sex: text(student.sex || student.gender),
-      father: text(student.fatherName || student.fatherOrHusbandName),
-      phone: text(
-        student.primaryPhone ||
-          student.studentMobile ||
-          student.mobileNumber ||
-          student.phone ||
-          (Array.isArray(student.phoneNumbers) ? student.phoneNumbers[0] : "") ||
-          (Array.isArray(student.phones) ? student.phones[0] : ""),
-      ),
-      course: text(student.course || student.courseName || student.currentCourse),
-      regNo: text(
-        student.registrationNoHo ||
-          student.registrationNoAec ||
-          student.formNo ||
-          student.formNumber ||
-          student.enrollmentNo ||
-          student.stCode,
-      ),
-    }));
+    // Shared mapper: the dashboard tables and every Excel export use exactly
+    // the same source columns.
+    const admissionRows: AdmissionExportRow[] = students.map((student, index) =>
+      mapAdmissionRow(student as unknown as Record<string, unknown>, index),
+    );
 
     // Payment rows carry a denormalised name/course; backfill from the student
     // record when the import left them empty so no column exports blank.

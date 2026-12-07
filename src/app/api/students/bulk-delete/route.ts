@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import mongoose from "mongoose";
 import { requirePermission } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
+import { writeDeletionBackup } from "@/lib/data-safety";
 import Student from "@/models/Student";
 import StudentIdentifier from "@/models/StudentIdentifier";
 import Enrollment from "@/models/Enrollment";
@@ -25,7 +26,7 @@ export const runtime = "nodejs";
  */
 export async function POST(request: Request) {
   try {
-    await requirePermission("students.update");
+    const user = await requirePermission("students.update");
     const body = (await request.json().catch(() => ({}))) as {
       ids?: unknown;
     };
@@ -66,6 +67,101 @@ export async function POST(request: Request) {
       ),
     ];
 
+    const feePaymentFilter = {
+      $or: [
+        { studentId: { $in: studentIds } },
+        ...(stCodes.length ? [{ stCode: { $in: stCodes } }] : []),
+      ],
+    };
+    const studentFeeFilter = {
+      $or: [
+        { studentId: { $in: studentIds } },
+        ...(stCodes.length ? [{ stCode: { $in: stCodes } }] : []),
+      ],
+    };
+    const idCardFilter = {
+      $or: [
+        { studentId: { $in: studentIds } },
+        ...(masterIds.length ? [{ masterStudentId: { $in: masterIds } }] : []),
+        ...(stCodes.length ? [{ regnNo: { $in: stCodes } }] : []),
+      ],
+    };
+    const studentEnrollmentFilter = {
+      $or: [
+        { studentId: { $in: studentIds } },
+        ...(stCodes.length ? [{ stCode: { $in: stCodes } }] : []),
+      ],
+    };
+    const masterFilter = {
+      $or: [
+        { studentId: { $in: studentIds } },
+        ...(masterIds.length ? [{ _id: { $in: masterIds } }] : []),
+        ...(stCodes.length
+          ? [
+              { currentStCode: { $in: stCodes } },
+              { primaryStCode: { $in: stCodes } },
+              { allRegistrationCodes: { $in: stCodes } },
+            ]
+          : []),
+      ],
+    };
+    const conflictFilter = stCodes.length
+      ? { stCode: { $in: stCodes } }
+      : { _id: { $in: [] as string[] } };
+
+    // Snapshot every document that is about to be removed. If the backup cannot
+    // be written the route throws before deleting anything.
+    const [
+      studentDocs,
+      identifierDocs,
+      enrollmentDocs,
+      feePaymentDocs,
+      feePlanDocs,
+      feePaymentMirrorDocs,
+      chargeDocs,
+      waiverDocs,
+      legacyLedgerDocs,
+      idCardDocs,
+      studentEnrollmentDocs,
+      masterDocs,
+      conflictDocs,
+    ] = await Promise.all([
+      Student.find({ _id: { $in: studentIds } }).lean(),
+      StudentIdentifier.find({ studentId: { $in: studentIds } }).lean(),
+      Enrollment.find({ studentId: { $in: studentIds } }).lean(),
+      FeePayment.find(feePaymentFilter).lean(),
+      StudentFee.find(studentFeeFilter).lean(),
+      StudentFeePayment.find({ studentId: { $in: studentIds } }).lean(),
+      FeeCharge.find({ studentId: { $in: studentIds } }).lean(),
+      FeeWaiver.find({ studentId: { $in: studentIds } }).lean(),
+      FeeLedgerEntry.find({ studentId: { $in: studentIds } }).lean(),
+      IdCardIssue.find(idCardFilter).lean(),
+      StudentEnrollment.find(studentEnrollmentFilter).lean(),
+      StudentMaster.find(masterFilter).lean(),
+      ImportConflict.find(conflictFilter).lean(),
+    ]);
+
+    await writeDeletionBackup({
+      area: "students",
+      requestedBy: user.id,
+      filters: { studentIds, stCodes, masterIds },
+      documents: {
+        students: studentDocs,
+        identifiers: identifierDocs,
+        enrollments: enrollmentDocs,
+        feePayments: feePaymentDocs,
+        feePlans: feePlanDocs,
+        planPayments: feePaymentMirrorDocs,
+        charges: chargeDocs,
+        waivers: waiverDocs,
+        legacyLedgerEntries: legacyLedgerDocs,
+        idCards: idCardDocs,
+        studentEnrollments: studentEnrollmentDocs,
+        masters: masterDocs,
+        conflicts: conflictDocs,
+      },
+    });
+
     const [
       identifierResult,
       enrollmentResult,
@@ -82,53 +178,18 @@ export async function POST(request: Request) {
     ] = await Promise.all([
         StudentIdentifier.deleteMany({ studentId: { $in: studentIds } }),
         Enrollment.deleteMany({ studentId: { $in: studentIds } }),
-        FeePayment.deleteMany({
-          $or: [
-            { studentId: { $in: studentIds } },
-            ...(stCodes.length ? [{ stCode: { $in: stCodes } }] : []),
-          ],
-        }),
-        StudentFee.deleteMany({
-          $or: [
-            { studentId: { $in: studentIds } },
-            ...(stCodes.length ? [{ stCode: { $in: stCodes } }] : []),
-          ],
-        }),
+        FeePayment.deleteMany(feePaymentFilter),
+        StudentFee.deleteMany(studentFeeFilter),
         StudentFeePayment.deleteMany({ studentId: { $in: studentIds } }),
         FeeCharge.deleteMany({ studentId: { $in: studentIds } }),
         FeeWaiver.deleteMany({ studentId: { $in: studentIds } }),
         // The ledger model blocks deletes at the mongoose layer; remove the
         // rows through the collection so no orphan receipt survives.
         FeeLedgerEntry.collection.deleteMany({ studentId: { $in: studentIds } }),
-        IdCardIssue.deleteMany({
-          $or: [
-            { studentId: { $in: studentIds } },
-            ...(masterIds.length ? [{ masterStudentId: { $in: masterIds } }] : []),
-            ...(stCodes.length ? [{ regnNo: { $in: stCodes } }] : []),
-          ],
-        }),
-        StudentEnrollment.deleteMany({
-          $or: [
-            { studentId: { $in: studentIds } },
-            ...(stCodes.length ? [{ stCode: { $in: stCodes } }] : []),
-          ],
-        }),
-        StudentMaster.deleteMany({
-          $or: [
-            { studentId: { $in: studentIds } },
-            ...(masterIds.length ? [{ _id: { $in: masterIds } }] : []),
-            ...(stCodes.length
-              ? [
-                  { currentStCode: { $in: stCodes } },
-                  { primaryStCode: { $in: stCodes } },
-                  { allRegistrationCodes: { $in: stCodes } },
-                ]
-              : []),
-          ],
-        }),
-        ImportConflict.deleteMany(
-          stCodes.length ? { stCode: { $in: stCodes } } : { _id: { $in: [] } },
-        ),
+        IdCardIssue.deleteMany(idCardFilter),
+        StudentEnrollment.deleteMany(studentEnrollmentFilter),
+        StudentMaster.deleteMany(masterFilter),
+        ImportConflict.deleteMany(conflictFilter),
       ]);
 
     const studentResult = await Student.deleteMany({ _id: { $in: studentIds } });

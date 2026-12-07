@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requirePermission } from "@/lib/auth";
+import { writeDeletionBackup } from "@/lib/data-safety";
 import { recalculateStudentFees } from "@/lib/import/fee-aggregate";
 import { parseSafeDate } from "@/lib/import/canonical";
 import { normalizeMrNo } from "@/lib/import/canonical-rows";
@@ -144,38 +145,61 @@ export async function PATCH(request: Request, context: Context) {
 
 export async function DELETE(_request: Request, context: Context) {
   try {
-    await requirePermission("students.update");
-    const payment = await FeePayment.findByIdAndDelete((await context.params).id).lean();
+    const user = await requirePermission("students.update");
+    const id = (await context.params).id;
+    const payment = await FeePayment.findById(id).lean();
     if (!payment) return NextResponse.json({ ok: false, error: "PAYMENT_NOT_FOUND" }, { status: 404 });
+
     // Manual receipts are mirrored on the StudentFee plan; remove that copy too
     // so a deleted receipt does not come back from the other store.
     const normalizedMrNo = normalizeMrNo(payment.mrNo);
-    await StudentFee.updateMany(
-      {
-        $or: [
-          { stCode: payment.stCode },
-          { normalizedStCode: payment.normalizedStCode },
-          { studentId: payment.studentId },
-        ],
+    const planFilter = {
+      $or: [
+        { stCode: payment.stCode },
+        { normalizedStCode: payment.normalizedStCode },
+        { studentId: payment.studentId },
+      ],
+    };
+    const ledgerFilter = payment.studentId && payment.mrNo
+      ? {
+          studentId: payment.studentId,
+          receiptNumber: { $in: [String(payment.mrNo), normalizedMrNo] },
+        }
+      : null;
+
+    // Snapshot the receipt and its mirrored copies before removing anything.
+    const [planDocs, ledgerDocs] = await Promise.all([
+      StudentFee.find(planFilter).lean(),
+      ledgerFilter
+        ? FeeLedgerEntry.find(ledgerFilter).lean()
+        : Promise.resolve([]),
+    ]);
+    await writeDeletionBackup({
+      area: "fee-receipt",
+      requestedBy: user.id,
+      filters: { feePaymentId: id, mrNo: payment.mrNo, normalizedMrNo },
+      documents: {
+        feePayments: [payment],
+        studentFeePlans: planDocs,
+        legacyLedgerEntries: ledgerDocs,
       },
-      {
-        $pull: {
-          payments: {
-            $or: [
-              { normalizedMrNo },
-              { receiptNo: String(payment.mrNo ?? "") },
-            ],
-          },
+    });
+
+    await FeePayment.findByIdAndDelete(id);
+    await StudentFee.updateMany(planFilter, {
+      $pull: {
+        payments: {
+          $or: [
+            { normalizedMrNo },
+            { receiptNo: String(payment.mrNo ?? "") },
+          ],
         },
       },
-    );
+    });
     // Drop the matching legacy ledger row too, otherwise the deleted receipt
     // would still be listed under the profile's legacy entries.
-    if (payment.studentId && payment.mrNo) {
-      await FeeLedgerEntry.collection.deleteMany({
-        studentId: payment.studentId,
-        receiptNumber: { $in: [String(payment.mrNo), normalizedMrNo] },
-      });
+    if (ledgerFilter) {
+      await FeeLedgerEntry.collection.deleteMany(ledgerFilter);
     }
     await recalculateStudentFees(payment.studentId);
     return NextResponse.json({ ok: true });

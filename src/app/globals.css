@@ -4041,3 +4041,14 @@ input {
     flex: 1;
   }
 }
+
+/* Keep scrolling functional while hiding scrollbar tracks (requested UI behavior). */
+* {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+*::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}

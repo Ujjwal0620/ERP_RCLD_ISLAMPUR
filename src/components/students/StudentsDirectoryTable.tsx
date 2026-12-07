@@ -158,6 +158,8 @@ export default function StudentsDirectoryTable({
                       alt=""
                       width="36"
                       height="36"
+                      loading="lazy"
+                      decoding="async"
                     />
                   ) : (
                     <span className="student-cell-placeholder">

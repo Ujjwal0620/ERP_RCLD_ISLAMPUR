@@ -8,6 +8,7 @@ import {
   toIdCardStudents,
 } from "@/lib/id-card-data";
 import { formatNumber } from "@/lib/format";
+import { getCourseOptions } from "@/lib/course-options";
 import { endOfIstDayExclusive, startOfIstDay } from "@/lib/ist-date";
 import { firstStCode } from "@/lib/import/canonical";
 import StudentsDirectoryTable from "@/components/students/StudentsDirectoryTable";
@@ -199,16 +200,10 @@ export default async function StudentsPage({
   if (Object.keys(downloadClause).length) clauses.push(downloadClause);
   if (clauses.length) filter.$and = clauses;
 
-  const [enrolledCourses, directCourses, count] = await Promise.all([
-    Enrollment.distinct("courseNameSnapshot", { status: "ACTIVE" }),
-    Student.distinct("courseName", { status: { $ne: "ARCHIVED" } }),
+  const [courseOptions, count] = await Promise.all([
+    getCourseOptions(),
     Student.countDocuments(filter),
   ]);
-  const courseOptions = [
-    ...new Set(
-      [...enrolledCourses, ...directCourses].filter(Boolean).map(String),
-    ),
-  ].sort((a, b) => a.localeCompare(b));
   const pages = Math.max(1, Math.ceil(count / limit));
   const page = Math.min(requestedPage, pages);
 

@@ -81,6 +81,10 @@ schema.index({ studentId: 1, paymentDate: -1 });
 schema.index({ stCode: 1, paymentDate: -1 }, { name: "fee_stcode_payment_date" });
 schema.index({ studentId: 1 }, { name: "fee_student_id" });
 schema.index({ normalizedStCode: 1, normalizedMrNo: 1 }, { name: "fee_normalized_receipt" });
+// Dashboard trends, date-range reports and the profile receipt list all read
+// payments by date; the second key keeps the all-time total covered.
+schema.index({ paymentDate: -1, amountPaid: 1 }, { name: "fee_payment_date_amount" });
+schema.index({ normalizedStCode: 1, paymentDate: -1 }, { name: "fee_payment_normalized_code_date" });
 
 export type FeePaymentDocument = InferSchemaType<typeof schema>;
 const FeePayment = (mongoose.models.FeePayment as Model<FeePaymentDocument>) || mongoose.model("FeePayment", schema);

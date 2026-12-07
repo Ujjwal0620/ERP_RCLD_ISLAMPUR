@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import { NextResponse } from "next/server";
 import { requirePermission } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
+import { writeDeletionBackup } from "@/lib/data-safety";
 import { buildStudentFeeLedger, resolveOtherHeadKey } from "@/lib/fees/student-fee-ledger";
 import { normalizeFeeStCode } from "@/lib/fees/student-fee-summary";
 import { normalizeFeePayment } from "@/lib/fees/fee-ledger";
@@ -240,7 +241,17 @@ export async function POST(request: Request, { params }: Params) {
     }
 
     if (action === "charge-delete") {
-      await FeeCharge.deleteOne({ _id: String(body.chargeId ?? ""), studentId: student._id });
+      const chargeId = String(body.chargeId ?? "");
+      const chargeDoc = await FeeCharge.findOne({ _id: chargeId, studentId: student._id }).lean();
+      if (chargeDoc) {
+        await writeDeletionBackup({
+          area: "fee-charge",
+          requestedBy: actor.id,
+          filters: { studentId: String(student._id), chargeId },
+          documents: { feeCharges: [chargeDoc] },
+        });
+      }
+      await FeeCharge.deleteOne({ _id: chargeId, studentId: student._id });
       return NextResponse.json({ ok: true });
     }
 
@@ -276,7 +287,17 @@ export async function POST(request: Request, { params }: Params) {
     }
 
     if (action === "unwaive") {
-      await FeeWaiver.deleteOne({ studentId: student._id, monthKey: String(body.monthKey ?? "") });
+      const monthKey = String(body.monthKey ?? "");
+      const waiverDoc = await FeeWaiver.findOne({ studentId: student._id, monthKey }).lean();
+      if (waiverDoc) {
+        await writeDeletionBackup({
+          area: "fee-waiver",
+          requestedBy: actor.id,
+          filters: { studentId: String(student._id), monthKey },
+          documents: { feeWaivers: [waiverDoc] },
+        });
+      }
+      await FeeWaiver.deleteOne({ studentId: student._id, monthKey });
       return NextResponse.json({ ok: true });
     }
 

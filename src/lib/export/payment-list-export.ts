@@ -169,6 +169,11 @@ function othersLineCount(fees: Record<string, number>): number {
   return Math.max(1, Math.ceil(othersItems(fees).length / 2));
 }
 
+/** Shared "Others" cell text, so dashboard tables match the Excel sheet. */
+export function paymentOthersText(row: PaymentListRow): string {
+  return buildOthersCell(rowFeeMap(row)) ?? "";
+}
+
 function modeCellValue(row: PaymentListRow): string {
   if (row.paymentMode !== "CASH") {
     const transactionId = text(row.transactionId);

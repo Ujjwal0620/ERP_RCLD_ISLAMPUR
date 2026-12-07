@@ -3,7 +3,9 @@ import mongoose from "mongoose";
 import { z } from "zod";
 import { connectToDatabase } from "@/lib/db";
 import { requirePermission } from "@/lib/auth";
+import { writeDeletionBackup } from "@/lib/data-safety";
 import { STUDENT_LIST_FIELDS, normalizeStudentRecord, studentDownloadedFilter, studentSearchFilter, toIdCardStudents } from "@/lib/id-card-data";
+import { getCourseOptions } from "@/lib/course-options";
 import { studentIdCardSortPipeline } from "@/lib/student-sort";
 import { pickStudentWriteData } from "@/lib/student-write-data";
 import { firstStCode } from "@/lib/import/canonical";
@@ -45,11 +47,10 @@ export async function GET(request:Request){
     const downloadClause=studentDownloadedFilter(downloaded);
     if(Object.keys(downloadClause).length)clauses.push(downloadClause);
     if(clauses.length)filter.$and=clauses;
-    const [rawStudents,total,enrolledCourses,directCourses]=await Promise.all([
+    const [rawStudents,total,courseOptions]=await Promise.all([
       Student.aggregate(studentIdCardSortPipeline(filter,(page-1)*limit,limit,STUDENT_LIST_FIELDS)),
       Student.countDocuments(filter),
-      Enrollment.distinct("courseNameSnapshot",{status:"ACTIVE"}),
-      Student.distinct("courseName",{status:{$ne:"ARCHIVED"}})
+      getCourseOptions()
     ]);
     const ids=rawStudents.map(s=>s._id);
     const [codes,enrollments]=await Promise.all([
@@ -57,17 +58,30 @@ export async function GET(request:Request){
       Enrollment.find({studentId:{$in:ids},status:"ACTIVE"}).select("studentId courseNameSnapshot registrationCode").lean()
     ]);
     const cardStudents=toIdCardStudents(rawStudents as Record<string,unknown>[],codes,enrollments);
+    // Group once; filtering inside the row map was O(rows × identifiers).
+    const identifiersByStudent=new Map<string,typeof codes>();
+    for(const item of codes){
+      const key=String(item.studentId);
+      const list=identifiersByStudent.get(key);
+      if(list)list.push(item);else identifiersByStudent.set(key,[item]);
+    }
+    const enrollmentsByStudent=new Map<string,typeof enrollments>();
+    for(const item of enrollments){
+      const key=String(item.studentId);
+      const list=enrollmentsByStudent.get(key);
+      if(list)list.push(item);else enrollmentsByStudent.set(key,[item]);
+    }
     return NextResponse.json({
       items:rawStudents.map((raw,index)=>({
         ...normalizeStudentRecord(raw),
         id:String(raw._id),
         stCode:firstStCode(raw.stCode,raw.normalizedStCode,raw.studentNumber,raw.regnNo,cardStudents[index]?.registration),
         photoUrl:cardStudents[index]?.photoUrl||"",
-        identifiers:codes.filter(c=>String(c.studentId)===String(raw._id)).map(c=>({code:c.code,type:c.type,primary:c.isPrimary})),
-        activeEnrollments:enrollments.filter(e=>String(e.studentId)===String(raw._id)).map(e=>({course:e.courseNameSnapshot,registrationCode:e.registrationCode})),
+        identifiers:(identifiersByStudent.get(String(raw._id))??[]).map(c=>({code:c.code,type:c.type,primary:c.isPrimary})),
+        activeEnrollments:(enrollmentsByStudent.get(String(raw._id))??[]).map(e=>({course:e.courseNameSnapshot,registrationCode:e.registrationCode})),
         idCardStudent:cardStudents[index]
       })),
-      courseOptions:[...new Set([...enrolledCourses,...directCourses].filter(Boolean).map(String))].sort((a,b)=>a.localeCompare(b)),
+      courseOptions,
       pagination:{page,limit,total,pages:Math.ceil(total/limit)}
     });
   }catch(error){
@@ -99,8 +113,16 @@ export async function POST(request: Request) {
       if (identifiers.length) {
         const liveStudents = await Student.find({ _id: { $in: identifiers.map((item) => item.studentId) } }).select("_id").lean();
         const liveIds = new Set(liveStudents.map((student) => String(student._id)));
-        const staleIds = identifiers.filter((item) => !liveIds.has(String(item.studentId))).map((item) => item._id);
-        if (staleIds.length) await StudentIdentifier.deleteMany({ _id: { $in: staleIds } });
+        const staleDocs = identifiers.filter((item) => !liveIds.has(String(item.studentId)));
+        if (staleDocs.length) {
+          await writeDeletionBackup({
+            area: "orphan-student-identifiers",
+            requestedBy: actor.id,
+            filters: { normalizedCode: normalized },
+            documents: { identifiers: staleDocs },
+          });
+          await StudentIdentifier.deleteMany({ _id: { $in: staleDocs.map((item) => item._id) } });
+        }
       }
       const codeTaken = await Student.exists({ $or: [{ stCode: normalized }, { normalizedStCode: normalized }, { studentNumber: normalized }] });
       const identifierTaken = await StudentIdentifier.exists({ normalizedCode: normalized });

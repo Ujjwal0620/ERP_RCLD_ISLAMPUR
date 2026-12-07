@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requirePermission } from "@/lib/auth";
+import { writeDeletionBackup } from "@/lib/data-safety";
 import { buildStudentQuality } from "@/lib/import/canonical";
 import { bulkRecalculateStudentFees } from "@/lib/import/fee-aggregate";
 import Enrollment from "@/models/Enrollment";
@@ -74,6 +75,46 @@ export async function POST(request: Request) {
       const staleMasterIds = [...new Set(staleStudents.map((student) => student.masterId).filter(Boolean))];
 
       if (staleIds.length) {
+        // A SYNC import can remove every student/fee that is absent from the
+        // workbook. Snapshot the exact documents first; if the backup cannot be
+        // written this throws and no deletion happens.
+        const [
+          staleStudentDocs,
+          staleIdentifierDocs,
+          staleEnrollmentDocs,
+          staleLegacyEnrollmentDocs,
+          staleLegacyPaymentDocs,
+          staleIdCardDocs,
+          staleLedgerDocs,
+          staleMasterDocs,
+        ] = await Promise.all([
+          Student.find({ _id: { $in: staleIds } }).lean(),
+          StudentIdentifier.find({ studentId: { $in: staleIds } }).lean(),
+          Enrollment.find({ studentId: { $in: staleIds } }).lean(),
+          StudentEnrollment.find({ studentId: { $in: staleIds } }).lean(),
+          StudentFeePayment.find({ studentId: { $in: staleIds } }).lean(),
+          IdCardIssue.find({ studentId: { $in: staleIds } }).lean(),
+          FeeLedgerEntry.find({ studentId: { $in: staleIds } }).lean(),
+          staleMasterIds.length
+            ? StudentMaster.find({ _id: { $in: staleMasterIds } }).lean()
+            : Promise.resolve([]),
+        ]);
+        await writeDeletionBackup({
+          area: "import-sync-stale-students",
+          requestedBy: actor.id,
+          filters: { sessionId, staleIds, staleMasterIds },
+          documents: {
+            students: staleStudentDocs,
+            identifiers: staleIdentifierDocs,
+            enrollments: staleEnrollmentDocs,
+            studentEnrollments: staleLegacyEnrollmentDocs,
+            planPayments: staleLegacyPaymentDocs,
+            idCards: staleIdCardDocs,
+            legacyLedgerEntries: staleLedgerDocs,
+            masters: staleMasterDocs,
+          },
+        });
+
         const [studentDelete, identifierDelete, enrollmentDelete, legacyEnrollmentDelete, legacyPaymentDelete, idCardDelete, ledgerDelete] = await Promise.all([
           Student.deleteMany({ _id: { $in: staleIds } }),
           StudentIdentifier.deleteMany({ studentId: { $in: staleIds } }),
@@ -96,12 +137,22 @@ export async function POST(request: Request) {
         }
       }
 
-      const staleFeeDelete = await FeePayment.deleteMany({
+      const staleFeeFilter = {
         $and: [
           { stCode: { $nin: importedCodes } },
           { normalizedStCode: { $nin: importedCodes } }
         ]
-      });
+      };
+      const staleFeeDocs = await FeePayment.find(staleFeeFilter).lean();
+      if (staleFeeDocs.length) {
+        await writeDeletionBackup({
+          area: "import-sync-stale-fees",
+          requestedBy: actor.id,
+          filters: { sessionId, importedCodes },
+          documents: { feePayments: staleFeeDocs },
+        });
+      }
+      const staleFeeDelete = await FeePayment.deleteMany(staleFeeFilter);
       removedStaleFees = staleFeeDelete.deletedCount ?? 0;
     }
 

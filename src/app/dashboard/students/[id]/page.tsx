@@ -30,7 +30,6 @@ import PrintButton from "@/components/PrintButton";
 import { buildStudentFeeSummary } from "@/lib/fees/student-fee-summary";
 import { buildStudentFeeLedger } from "@/lib/fees/student-fee-ledger";
 import { normalizeFeePayment } from "@/lib/fees/fee-ledger";
-import { recalculateStudentFees } from "@/lib/import/fee-aggregate";
 import {
   DEFAULT_FEE_CONFIG,
   buildMonthlyPaymentStatus,
@@ -75,32 +74,34 @@ async function findStudentForProfile(id: string) {
     );
   }
   if (mongoose.isValidObjectId(id)) clauses.push({ _id: id });
-  if (clauses.length) {
-    const direct = await Student.findOne({ $or: clauses }).lean();
-    if (direct) return direct;
-  }
-  if (!code) return null;
-  const pattern = new RegExp(`^${escapeRegex(code)}$`, "i");
-  const caseInsensitive = await Student.findOne({
-    $or: [
-      { stCode: pattern },
-      { normalizedStCode: pattern },
-      { studentNumber: pattern },
-    ],
-  }).lean();
+  const pattern = code ? new RegExp(`^${escapeRegex(code)}$`, "i") : null;
+
+  // Resolve the four lookup strategies together instead of in a waterfall.
+  // The exact code/id hit is still preferred, but a remote database now pays
+  // one round trip instead of up to four.
+  const [direct, caseInsensitive, identifier, byNumericCode] = await Promise.all([
+    clauses.length ? Student.findOne({ $or: clauses }).lean() : Promise.resolve(null),
+    pattern
+      ? Student.findOne({
+          $or: [
+            { stCode: pattern },
+            { normalizedStCode: pattern },
+            { studentNumber: pattern },
+          ],
+        }).lean()
+      : Promise.resolve(null),
+    pattern ? StudentIdentifier.findOne({ code: pattern }).lean() : Promise.resolve(null),
+    code && /^\d+$/.test(code)
+      ? Student.findOne({ stCodeNumeric: Number(code) }).lean()
+      : Promise.resolve(null),
+  ]);
+  if (direct) return direct;
   if (caseInsensitive) return caseInsensitive;
-  const identifier = await StudentIdentifier.findOne({ code: pattern }).lean();
   if (identifier?.studentId) {
     const byIdentifier = await Student.findById(identifier.studentId).lean();
     if (byIdentifier) return byIdentifier;
   }
-  if (/^\d+$/.test(code)) {
-    const byNumericCode = await Student.findOne({
-      stCodeNumeric: Number(code),
-    }).lean();
-    if (byNumericCode) return byNumericCode;
-  }
-  return null;
+  return byNumericCode ?? null;
 }
 
 export default async function StudentProfilePage({
@@ -271,14 +272,15 @@ export default async function StudentProfilePage({
     transactionId: receipt.referenceNumber,
     note: receipt.note,
   }));
-  // Direct database edits leave the student's cached fee totals stale. Heal
-  // them on profile view so receipts, counts and dues agree with the ledger.
+  // Cached totals can lag behind the ledger after a direct database edit. Use
+  // the freshly computed ledger for this render only. A page view must never
+  // write to the database (see AGENTS.md data-safety rules); the fee mutation
+  // routes re-synchronise the cached totals.
   if (
     feeSummary.receipts.length !== Number(raw.feePaymentsCount ?? 0) ||
     Math.abs(feeSummary.totalCollected - Number(raw.totalFeesPaid ?? 0)) > 0.5 ||
     Math.abs(feeSummary.due - Number(raw.dueAmount ?? 0)) > 0.5
   ) {
-    await recalculateStudentFees(raw._id);
     raw.totalFeesPaid = feeSummary.totalCollected;
     raw.totalPaid = feeSummary.totalCollected;
     raw.dueAmount = feeSummary.due;

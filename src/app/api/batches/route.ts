@@ -20,7 +20,7 @@ const slotSchema = z.object({
 });
 
 const createSchema = z.object({
-  code: z.string().trim().min(2).max(40).transform((v) => v.toUpperCase()),
+  code: z.string().trim().max(40).optional().default(""),
   name: z.string().trim().min(2).max(180),
   courseCode: z.string().trim().max(40).optional().default(""),
   facultyId: z.string().trim().optional().default(""),
@@ -119,9 +119,35 @@ export async function POST(request: Request) {
     await connectToDatabase();
 
     const data = parsed.data;
-    const code = data.code;
-    const existing = await Batch.findOne({ code }).select("_id").lean();
-    if (existing) return NextResponse.json({ error: "Batch code already exists." }, { status: 409 });
+    let code = data.code.trim().toUpperCase();
+    if (!code) {
+      // Auto-generate a unique batch code (never fail on empty/duplicate user input).
+      const base = (data.courseCode || data.name || "BATCH")
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 18) || "BATCH";
+      for (let i = 0; i < 50; i++) {
+        const suffix = Math.random().toString(36).toUpperCase().slice(2, 6);
+        const candidate = `${base}-${suffix}`.slice(0, 40);
+        const exists = await Batch.findOne({ code: candidate }).select("_id").lean();
+        if (!exists) { code = candidate; break; }
+      }
+      if (!code) code = `BATCH-${Date.now().toString(36).toUpperCase()}`.slice(0, 40);
+    } else {
+      const existing = await Batch.findOne({ code }).select("_id").lean();
+      if (existing) {
+        // Make duplicate explicit but also offer-safe resolution by auto-suffixing.
+        let unique = code;
+        for (let i = 2; i < 200; i++) {
+          const candidate = `${code}-${i}`.slice(0, 40);
+          const exists = await Batch.findOne({ code: candidate }).select("_id").lean();
+          if (!exists) { unique = candidate; break; }
+        }
+        if (unique === code) return NextResponse.json({ error: "Batch code already exists. Please use a different code." }, { status: 409 });
+        code = unique;
+      }
+    }
 
     let courseId = undefined as undefined | import("mongoose").Types.ObjectId;
     let courseName = "";
@@ -166,36 +192,54 @@ export async function POST(request: Request) {
       }
     }
 
-    const batch = await Batch.create({
-      code,
-      name: data.name,
-      courseId,
-      courseCode,
-      courseName,
-      facultyId,
-      facultyName,
-      startDate: startDate && !Number.isNaN(startDate.getTime()) ? startDate : null,
-      endDate: endDate && !Number.isNaN(endDate.getTime()) ? endDate : null,
-      capacity: data.capacity,
-      status: data.status,
-      room: data.room,
-      notes: data.notes,
-      schedule: normalizedSlots,
-      active: data.status !== "CANCELLED",
-      createdBy: actor.id,
-      updatedBy: actor.id,
-    });
+    let batchId = "";
+    let finalCode = code;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        const created = await Batch.create({
+          code: finalCode,
+          name: data.name,
+          courseId,
+          courseCode,
+          courseName,
+          facultyId,
+          facultyName,
+          startDate: startDate && !Number.isNaN(startDate.getTime()) ? startDate : null,
+          endDate: endDate && !Number.isNaN(endDate.getTime()) ? endDate : null,
+          capacity: data.capacity,
+          status: data.status,
+          room: data.room,
+          notes: data.notes,
+          schedule: normalizedSlots,
+          active: data.status !== "CANCELLED",
+          createdBy: actor.id,
+          updatedBy: actor.id,
+        });
+        batchId = String(created._id);
+        break;
+      } catch (e) {
+        const anyErr = e as { code?: number; keyPattern?: Record<string, unknown> };
+        if (anyErr?.code === 11000 && anyErr.keyPattern?.code) {
+          finalCode = `${code}-${Math.random().toString(36).toUpperCase().slice(2, 6)}`.slice(0, 40);
+          continue;
+        }
+        throw e;
+      }
+    }
+    if (!batchId) return NextResponse.json({ error: "Could not generate a unique batch code. Please try again." }, { status: 409 });
 
-    return NextResponse.json({ ok: true, id: String(batch._id) }, { status: 201 });
+    return NextResponse.json({ ok: true, id: batchId, code: finalCode }, { status: 201 });
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
     if (message === "UNAUTHENTICATED") return NextResponse.json({ error: "Authentication required." }, { status: 401 });
     if (message === "FORBIDDEN") return NextResponse.json({ error: "Permission denied." }, { status: 403 });
-    // Mongo duplicate key (batch code)
-    const anyErr = error as { code?: number; keyPattern?: Record<string, unknown> };
+    const anyErr = error as { code?: number; keyPattern?: Record<string, unknown>; name?: string };
     if (anyErr?.code === 11000) {
       const field = Object.keys(anyErr.keyPattern || {})[0] || "field";
-      return NextResponse.json({ error: `Duplicate value: ${field} already exists.` }, { status: 409 });
+      return NextResponse.json({ error: `Duplicate value: ${field} already exists. Please change ${field} and try again.` }, { status: 409 });
+    }
+    if (anyErr?.name === "CastError" || anyErr?.name === "ValidationError") {
+      return NextResponse.json({ error: `Invalid batch data: ${message || "validation failed"}` }, { status: 400 });
     }
     console.error("[batches/create]", message, error);
     return NextResponse.json({ error: message || "Unable to create batch." }, { status: 500 });

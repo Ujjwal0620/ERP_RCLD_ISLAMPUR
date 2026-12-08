@@ -37,14 +37,7 @@ export async function POST(request: Request, { params }: Params) {
     });
     if (alreadyInThisBatch.length) return NextResponse.json({ error: `${alreadyInThisBatch.length} selected student(s) are already in this batch.` }, { status: 409 });
 
-    const batchCourse = String(batch.courseCode || "").trim().toUpperCase();
-    if (batchCourse) {
-      const mismatched = students.filter((s) => {
-        const sc = String((s as Record<string, unknown>).courseCode || (s as Record<string, unknown>).courseName || (s as Record<string, unknown>).course || (s as Record<string, unknown>).currentCourse || "").trim().toUpperCase();
-        return sc && sc !== batchCourse;
-      });
-      if (mismatched.length) return NextResponse.json({ error: `Course mismatch: ${mismatched.length} selected student(s) do not match batch course ${batchCourse}.` }, { status: 409 });
-    }
+    // Course restriction intentionally removed: any student can be assigned to any batch (admin decision).
 
     const namesCodes = [batchName, batchCode].filter(Boolean);
     const [countByName, countByEnrollment] = await Promise.all([

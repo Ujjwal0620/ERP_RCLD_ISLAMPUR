@@ -17,24 +17,42 @@ export async function GET() {
   try {
     await requirePermission("courses.manage");
     await connectToDatabase();
-    const batches = await Batch.find({ active: { $ne: false }, status: { $in: ["PLANNED", "ACTIVE"] } })
+    const batches = await Batch.find({ active: { $ne: false } })
       .select("code name courseCode courseName capacity status startDate endDate schedule facultyName")
       .sort({ status: 1, createdAt: -1 }).lean();
 
     const namesCodes = batches.flatMap((b) => [String(b.name || "").trim(), String(b.code || "").trim()]).filter(Boolean);
+    const batchIds = batches.map((b) => b._id);
     const [studentCounts, enrollmentCounts] = await Promise.all([
-      Student.aggregate([{ $match: { batch: { $in: [...new Set(namesCodes)] } } }, { $group: { _id: "$batch", count: { $sum: 1 } } }]).catch(() => []),
-      Batch.db.collection("enrollments").aggregate([{ $match: { batchId: { $in: batches.map((b) => b._id) } } }, { $group: { _id: "$batchId", count: { $sum: 1 } } }]).toArray().catch(() => []),
+      Student.aggregate([
+        { $match: { $or: [{ batch: { $in: [...new Set(namesCodes)] } }, { batchCode: { $in: [...new Set(namesCodes)] } }, { batchCodes: { $in: [...new Set(namesCodes)] } }, { batchIds: { $in: batchIds } }] } },
+        { $project: { keys: { $setUnion: [
+          { $cond: [{ $isArray: "$batchCodes" }, "$batchCodes", []] },
+          { $cond: [{ $gt: [{ $strLenCP: { $ifNull: ["$batch", ""] } }, 0] }, ["$batch"], []] },
+          { $cond: [{ $gt: [{ $strLenCP: { $ifNull: ["$batchCode", ""] } }, 0] }, ["$batchCode"], []] }
+        ] } } },
+        { $unwind: "$keys" },
+        { $group: { _id: "$keys", count: { $sum: 1 } } }
+      ]).catch(() => []),
+      Batch.db.collection("enrollments").aggregate([{ $match: { batchId: { $in: batchIds } } }, { $group: { _id: "$batchId", count: { $sum: 1 } } }]).toArray().catch(() => []),
     ]);
     const byName = new Map<string, number>();
     for (const r of studentCounts as Array<{ _id: string; count: number }>) byName.set(String(r._id), Number(r.count || 0));
     const byId = new Map<string, number>();
     for (const r of enrollmentCounts as Array<{ _id: unknown; count: number }>) byId.set(String(r._id), Number(r.count || 0));
 
-    const items = batches.map((b) => {
-      const assignedCount = byId.get(String(b._id)) ?? byName.get(String(b.name || "").trim()) ?? byName.get(String(b.code || "").trim()) ?? 0;
+    const items = batches
+      .filter((b) => {
+        const status = String(b.status || "").toUpperCase();
+        return status === "PLANNED" || status === "ACTIVE" || status === "" ;
+      })
+      .map((b) => {
+      const nameKey = String(b.name || "").trim();
+      const codeKey = String(b.code || "").trim();
+      const assignedCount = Math.max(byId.get(String(b._id)) ?? 0, byName.get(nameKey) ?? 0, byName.get(codeKey) ?? 0);
       const capacity = Number(b.capacity || 0);
       const remaining = capacity > 0 ? Math.max(0, capacity - assignedCount) : null;
+      const status = String(b.status || "PLANNED").toUpperCase();
       return {
         id: String(b._id),
         batchCode: String(b.code || ""),
@@ -44,8 +62,8 @@ export async function GET() {
         capacity,
         assignedCount,
         remaining,
-        available: (b.status === "PLANNED" || b.status === "ACTIVE") && (remaining === null || remaining > 0),
-        status: String(b.status || ""),
+        available: (status === "PLANNED" || status === "ACTIVE" || status === "") && (remaining === null || remaining > 0),
+        status,
       };
     });
     return NextResponse.json({ items });
@@ -87,19 +105,13 @@ export async function POST(request: Request) {
     });
     if (alreadyInThisBatch.length) return NextResponse.json({ error: `${alreadyInThisBatch.length} selected student(s) are already assigned to this batch.` }, { status: 409 });
 
-    const batchCourse = String(batch.courseCode || "").trim().toUpperCase();
-    if (batchCourse) {
-      const mismatched = students.filter((s) => {
-        const sc = String((s as Record<string, unknown>).courseCode || (s as Record<string, unknown>).courseName || (s as Record<string, unknown>).course || (s as Record<string, unknown>).currentCourse || "").trim().toUpperCase();
-        return sc && sc !== batchCourse;
-      });
-      if (mismatched.length) return NextResponse.json({ error: `Course mismatch: ${mismatched.length} selected student(s) do not match batch course ${batchCourse}.` }, { status: 409 });
-    }
+    // Course restriction intentionally removed: any student can be assigned to any batch (per admin decision).
+    // (We still keep batch existence/capacity/same-batch duplicate checks.)
 
     // capacity check using same logic as GET
     const namesCodes = [String(batch.name || "").trim(), String(batch.code || "").trim()].filter(Boolean);
     const [countByName, countByEnrollment] = await Promise.all([
-      Student.countDocuments({ batch: { $in: namesCodes } }).catch(() => 0),
+      Student.countDocuments({ $or: [{ batch: { $in: namesCodes } }, { batchCode: { $in: namesCodes } }, { batchCodes: { $in: namesCodes } }, { batchIds: batch._id }] }).catch(() => 0),
       Batch.db.collection("enrollments").countDocuments({ batchId: batch._id }).catch(() => 0),
     ]);
     const currentCount = Math.max(Number(countByName || 0), Number(countByEnrollment || 0));

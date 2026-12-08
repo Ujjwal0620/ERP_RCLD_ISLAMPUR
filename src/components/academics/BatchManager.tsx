@@ -103,10 +103,13 @@ export default function BatchManager({ initialBatches, courses, faculty }: { ini
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const data = await res.json().catch(() => ({})) as { ok?: boolean; error?: string; issues?: unknown };
+      const raw = await res.text();
+      let data: { ok?: boolean; error?: string; issues?: unknown } = {};
+      try { data = JSON.parse(raw) as typeof data; } catch { /* non-json response */ }
       if (!res.ok || !data.ok) {
         const detail = data.issues ? ` (${JSON.stringify(data.issues)})` : "";
-        throw new Error((data.error || "BATCH_SAVE_FAILED") + detail);
+        const msg = data.error || (raw && !raw.startsWith('<') ? raw.slice(0, 200) : '') || `BATCH_SAVE_FAILED (HTTP ${res.status})`;
+        throw new Error(msg + detail);
       }
       setOpen(false);
       setMessage(editing ? "Batch updated." : "Batch created.");
@@ -229,7 +232,7 @@ export default function BatchManager({ initialBatches, courses, faculty }: { ini
     {open && <div className="id-modal-backdrop"><div className="id-modal" style={{ maxWidth: 1100, width: "min(96vw, 1100px)" }}>
       <div className="erp-card-head"><div><h3>{editing ? "Edit batch" : "Create batch"}</h3><p>Batch master data is saved safely. No student records are deleted/overwritten.</p></div><button type="button" className="id-modal-close" onClick={() => setOpen(false)}>×</button></div>
       <div className="student-form-grid">
-        <label>Batch code<input value={form.code} disabled={Boolean(editing)} onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })} placeholder="e.g. DCA-APR-26-A" /></label>
+        <label>Batch code<input value={form.code} disabled={Boolean(editing)} onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })} placeholder="Auto if blank (e.g. DCA-APR-26-A)" /></label>
         <label>Batch name<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Batch name" /></label>
         <label>Course<select value={form.courseCode} onChange={(e) => setForm({ ...form, courseCode: e.target.value })}><option value="">No course linked</option>{courses.map((c) => <option key={c.code} value={c.code}>{c.code} — {c.name}</option>)}</select></label>
         <label>Faculty<select value={form.facultyId} onChange={(e) => setForm({ ...form, facultyId: e.target.value })}><option value="">Unassigned</option>{faculty.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</select></label>

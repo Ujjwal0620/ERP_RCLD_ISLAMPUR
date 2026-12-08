@@ -50,15 +50,24 @@ export default function StudentsDirectoryTable({
     });
   }, [rows]);
 
-  useEffect(() => {
-    void (async () => {
-      try {
-        const res = await fetch("/api/students/bulk-assign-batch", { cache: "no-store" });
-        const data = await res.json().catch(() => ({})) as { items?: BatchOption[] };
-        if (res.ok && Array.isArray(data.items)) setBatches(data.items);
-      } catch { /* ignore - user may not have permission */ }
-    })();
-  }, []);
+  const [batchLoadError, setBatchLoadError] = useState("");
+  async function loadBatches() {
+    try {
+      const res = await fetch("/api/students/bulk-assign-batch", { cache: "no-store" });
+      const data = await res.json().catch(() => ({})) as { items?: BatchOption[]; error?: string };
+      if (res.ok && Array.isArray(data.items)) {
+        setBatches(data.items);
+        setBatchLoadError("");
+      } else {
+        setBatchLoadError(data.error || `Could not load batches (HTTP ${res.status})`);
+      }
+    } catch (e) {
+      setBatchLoadError(e instanceof Error ? e.message : "Could not load batches");
+    }
+  }
+
+  useEffect(() => { void loadBatches(); }, []);
+  useEffect(() => { if (selected.size > 0) void loadBatches(); }, [selected.size]);
 
   const allSelected = useMemo(
     () => current.length > 0 && current.every((row) => selected.has(row.id)),
@@ -115,10 +124,18 @@ export default function StudentsDirectoryTable({
   const selectedCourses = useMemo(() => [...new Set(selectedRows.map((r) => String(r.course || "").trim().toUpperCase()).filter(Boolean))], [selectedRows]);
   // Multi-batch: allow assigning students who are already in other batches.
   // Backend rejects if any selected student is already in the chosen target batch.
-  const canAssign = selected.size > 0 && (selectedCourses.length <= 1);
+  const canAssign = selected.size > 0;
   const compatibleBatches = useMemo(() => {
     const course = selectedCourses[0] || "";
-    return batches.filter((b) => b.available && (!course || !b.courseCode || b.courseCode.toUpperCase() === course));
+    // Show all active/planned batches (including full ones) so user can see the batch they created.
+    const scored = batches.map((b) => {
+      const bCode = String(b.courseCode || "").trim().toUpperCase();
+      const bName = String(b.courseName || "").trim().toUpperCase();
+      const match = !course || !bCode || bCode === course || bName === course;
+      return { b, match };
+    });
+    scored.sort((a, b2) => (Number(b2.match) - Number(a.match)) || (Number(b2.b.available) - Number(a.b.available)));
+    return scored.map((x) => ({ ...x.b, __courseMatch: x.match } as BatchOption & { __courseMatch: boolean }));
   }, [batches, selectedCourses]);
 
   async function assignSelected() {
@@ -151,6 +168,7 @@ export default function StudentsDirectoryTable({
     <div className="student-directory-full">
       {error && <p className="form-error">{error}</p>}
       {notice && <p className="toast-message">{notice}</p>}
+      {batchLoadError && <p className="form-error">Batch list: {batchLoadError}</p>}
       <div className="student-bulk-bar">
         <span>
           {selected.size
@@ -176,20 +194,22 @@ export default function StudentsDirectoryTable({
             <div>
               <h3 style={{ margin: 0 }}>Assign selected students to batch</h3>
               <p style={{ margin: "4px 0 0" }}>
-                {selectedCourses.length > 1
-                  ? `Selected students span multiple courses (${selectedCourses.join(", ")}). Select students from one course to assign.`
-                  : "Students can belong to multiple batches. Select a target batch; already-assigned-in-target students will be safely rejected."}
+                Students from any course can be assigned to any batch. All active/planned batches are shown. If a batch is missing, click Refresh batches.
               </p>
             </div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
               <select className="filter-select" value={selectedBatchId} onChange={(e) => setSelectedBatchId(e.target.value)} disabled={!canAssign || assignBusy}>
-                <option value="">Select available batch</option>
-                {compatibleBatches.map((b) => (
+                <option value="">Select available batch ({compatibleBatches.length})</option>
+                {compatibleBatches.map((b) => {
+                  const match = (b as BatchOption & { __courseMatch?: boolean }).__courseMatch !== false;
+                  return (
                   <option key={b.id} value={b.id}>
-                    {b.batchCode} — {b.courseCode || "No course"} ({b.name}){b.remaining === null ? "" : ` · ${b.remaining} seats left`}
+                    {match ? "" : "[Different course] "}{b.batchCode} — {b.courseCode || "No course"} ({b.name}){b.remaining === null ? "" : ` · ${b.remaining} seats left`}
                   </option>
-                ))}
+                  );
+                })}
               </select>
+              <button type="button" className="secondary-action" onClick={() => void loadBatches()} disabled={assignBusy}>Refresh batches</button>
               <button type="button" className="primary-action" disabled={!canAssign || !selectedBatchId || assignBusy} onClick={() => void assignSelected()}>
                 {assignBusy ? "Assigning..." : "Send to Batch"}
               </button>

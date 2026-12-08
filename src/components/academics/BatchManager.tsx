@@ -103,8 +103,11 @@ export default function BatchManager({ initialBatches, courses, faculty }: { ini
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const data = await res.json().catch(() => ({})) as { ok?: boolean; error?: string };
-      if (!res.ok || !data.ok) throw new Error(data.error || "BATCH_SAVE_FAILED");
+      const data = await res.json().catch(() => ({})) as { ok?: boolean; error?: string; issues?: unknown };
+      if (!res.ok || !data.ok) {
+        const detail = data.issues ? ` (${JSON.stringify(data.issues)})` : "";
+        throw new Error((data.error || "BATCH_SAVE_FAILED") + detail);
+      }
       setOpen(false);
       setMessage(editing ? "Batch updated." : "Batch created.");
       await refresh();

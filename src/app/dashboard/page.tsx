@@ -141,6 +141,7 @@ export default async function DashboardPage({
   });
   const monthStart = startOfIstMonth(istMonth) ?? new Date();
 
+  const wantsAudit = params.audit === "conflicts" || ["no-fee", "incomplete", "conflicts"].includes(params.tab || "");
   const [
     totalStudents,
     recentAdmissions,
@@ -173,7 +174,7 @@ export default async function DashboardPage({
     ]),
     FeePayment.aggregate<Group>([
       { $group: { _id: null, total: { $sum: "$amountPaid" } } },
-    ]),
+    ]).allowDiskUse(true),
     Student.aggregate<Group>([
       { $match: VISIBLE_STUDENT },
       {
@@ -222,50 +223,49 @@ export default async function DashboardPage({
     ]),
     Student.find(VISIBLE_STUDENT)
       .sort({ admissionDate: -1, dateOfAdmission: -1, createdAt: -1 })
-      .limit(200)
+      .limit(60)
       .select(
         "_id stCode cleanName fullName course courseName currentCourse admissionDate dateOfAdmission createdAt totalFee totalFeesPaid totalPaid dueAmount feeStatus",
       )
       .lean(),
-    Student.find({
-      ...VISIBLE_STUDENT,
-      $or: [
-        { feePaymentsCount: 0 },
-        { feePaymentsCount: { $exists: false } },
-        { hasFeesMapped: false },
-      ],
-    })
-      .sort({ admissionDate: -1 })
-      .limit(200)
-      .select(
-        "stCode cleanName fullName course admissionDate primaryPhone studentMobile",
-      )
-      .lean(),
-    Student.find({
-      ...VISIBLE_STUDENT,
-      $or: [
-        { isProfileComplete: false },
-        { isProfileComplete: { $exists: false } },
-        { dataIssues: { $exists: true, $ne: [] } },
-      ],
-    })
-      .sort({ admissionDate: -1 })
-      .limit(200)
-      .select(
-        "stCode cleanName fullName fatherName address qualification formNo gender dob phones primaryPhone studentMobile missingFields dataIssues admissionDate",
-      )
-      .lean(),
-    ImportConflict.find({ status: "OPEN" })
-      .sort({ createdAt: -1 })
-      .limit(200)
-      .lean(),
+    wantsAudit
+      ? Student.find({
+          ...VISIBLE_STUDENT,
+          $or: [
+            { feePaymentsCount: 0 },
+            { feePaymentsCount: { $exists: false } },
+            { hasFeesMapped: false },
+          ],
+        })
+          .sort({ admissionDate: -1 })
+          .limit(100)
+          .select("stCode cleanName fullName course admissionDate primaryPhone studentMobile")
+          .lean()
+      : Promise.resolve([]),
+    wantsAudit
+      ? Student.find({
+          ...VISIBLE_STUDENT,
+          $or: [
+            { isProfileComplete: false },
+            { isProfileComplete: { $exists: false } },
+            { dataIssues: { $exists: true, $ne: [] } },
+          ],
+        })
+          .sort({ admissionDate: -1 })
+          .limit(100)
+          .select("stCode cleanName fullName fatherName address qualification formNo gender dob phones primaryPhone studentMobile missingFields dataIssues admissionDate")
+          .lean()
+      : Promise.resolve([]),
+    wantsAudit
+      ? ImportConflict.find({ status: "OPEN" }).sort({ createdAt: -1 }).limit(100).lean()
+      : Promise.resolve([]),
     detailStart && detailEnd
       ? Student.find({
           ...VISIBLE_STUDENT,
           admissionDate: { $gte: detailStart, $lt: detailEnd },
         })
           .sort({ admissionDate: 1, stCode: 1 })
-          .limit(10000)
+          .limit(5000)
           .select(
             "_id stCode cleanName fullName fatherName course primaryPhone studentMobile admissionDate totalFee totalFeesPaid totalPaid dueAmount feeStatus",
           )
@@ -274,7 +274,7 @@ export default async function DashboardPage({
     detailStart && detailEnd
       ? FeePayment.find({ paymentDate: { $gte: detailStart, $lt: detailEnd } })
           .sort({ paymentDate: 1 })
-          .limit(10000)
+          .limit(5000)
           .select(
             "_id stCode studentNameClean rawStudentName course amountPaid paymentDate mrNo paymentMode feeBucket referenceNumber note",
           )

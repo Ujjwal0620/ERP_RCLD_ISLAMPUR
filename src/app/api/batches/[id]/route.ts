@@ -171,8 +171,13 @@ export async function PATCH(request: Request, { params }: Params) {
     const message = error instanceof Error ? error.message : "";
     if (message === "UNAUTHENTICATED") return NextResponse.json({ error: "Authentication required." }, { status: 401 });
     if (message === "FORBIDDEN") return NextResponse.json({ error: "Permission denied." }, { status: 403 });
-    console.error("[batches/update]", message);
-    return NextResponse.json({ error: "Unable to update batch." }, { status: 500 });
+    const anyErr = error as { code?: number; keyPattern?: Record<string, unknown> };
+    if (anyErr?.code === 11000) {
+      const field = Object.keys(anyErr.keyPattern || {})[0] || "field";
+      return NextResponse.json({ error: `Duplicate value: ${field} already exists.` }, { status: 409 });
+    }
+    console.error("[batches/update]", message, error);
+    return NextResponse.json({ error: message || "Unable to update batch." }, { status: 500 });
   }
 }
 

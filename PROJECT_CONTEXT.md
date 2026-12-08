@@ -94,10 +94,10 @@ The exact route, page, model, component, library, script and environment-variabl
 > **Auto-generated inventory — do not edit this block by hand.**
 > Run `npm run context:update` after adding or removing routes, models, pages, components, scripts, or environment variables. `npm run context:check` fails when this block is stale.
 
-- **Source commit:** `6850a2d` (branch `main`)
-- **Generated at:** `2026-12-08T06:50:27.584Z`
+- **Source commit:** `4872a98` (branch `main`)
+- **Generated at:** `2026-12-08T08:31:03.558Z`
 - **Package:** `rcld-islampur-erp@0.2.0` · Node `>=20.9.0`
-- **Source size:** 269 files / 36,814 lines under `src/`; 18 docs; 4 scripts.
+- **Source size:** 269 files / 36,831 lines under `src/`; 18 docs; 4 scripts.
 
 ### Stack (from package.json)
 

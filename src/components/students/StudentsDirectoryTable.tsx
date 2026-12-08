@@ -8,6 +8,8 @@ import type { IdCardStudent } from "@/lib/id-card-engine";
 import IdCardModalButton from "@/components/id-card/IdCardModalButton";
 import RegistrationPrintButton from "@/components/students/RegistrationPrintButton";
 
+type BatchOption = { id: string; batchCode: string; name: string; courseCode: string; courseName: string; remaining: number | null; available: boolean; status: string };
+
 export type StudentDirectoryRow = {
   id: string;
   stCode: string;
@@ -35,6 +37,10 @@ export default function StudentsDirectoryTable({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [batches, setBatches] = useState<BatchOption[]>([]);
+  const [selectedBatchId, setSelectedBatchId] = useState("");
+  const [assignBusy, setAssignBusy] = useState(false);
+  const [notice, setNotice] = useState("");
 
   useEffect(() => {
     setCurrent(rows);
@@ -43,6 +49,16 @@ export default function StudentsDirectoryTable({
       return new Set([...previous].filter((id) => visible.has(id)));
     });
   }, [rows]);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await fetch("/api/students/bulk-assign-batch", { cache: "no-store" });
+        const data = await res.json().catch(() => ({})) as { items?: BatchOption[] };
+        if (res.ok && Array.isArray(data.items)) setBatches(data.items);
+      } catch { /* ignore - user may not have permission */ }
+    })();
+  }, []);
 
   const allSelected = useMemo(
     () => current.length > 0 && current.every((row) => selected.has(row.id)),
@@ -95,26 +111,92 @@ export default function StudentsDirectoryTable({
     }
   }
 
+  const selectedRows = useMemo(() => current.filter((r) => selected.has(r.id)), [current, selected]);
+  const selectedCourses = useMemo(() => [...new Set(selectedRows.map((r) => String(r.course || "").trim().toUpperCase()).filter(Boolean))], [selectedRows]);
+  // Multi-batch: allow assigning students who are already in other batches.
+  // Backend rejects if any selected student is already in the chosen target batch.
+  const canAssign = selected.size > 0 && (selectedCourses.length <= 1);
+  const compatibleBatches = useMemo(() => {
+    const course = selectedCourses[0] || "";
+    return batches.filter((b) => b.available && (!course || !b.courseCode || b.courseCode.toUpperCase() === course));
+  }, [batches, selectedCourses]);
+
+  async function assignSelected() {
+    if (!selectedBatchId || selected.size === 0) return;
+    setAssignBusy(true); setError(""); setNotice("");
+    try {
+      const response = await fetch("/api/students/bulk-assign-batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ batchId: selectedBatchId, studentIds: [...selected] }),
+      });
+      const data = await response.json().catch(() => ({})) as { ok?: boolean; error?: string; assigned?: number; batchName?: string };
+      if (!response.ok || !data.ok) throw new Error(data.error || "ASSIGN_FAILED");
+      setNotice(`${data.assigned || 0} student(s) assigned to ${data.batchName || "batch"}.`);
+      setSelected(new Set());
+      setSelectedBatchId("");
+      router.refresh();
+      // refresh batches
+      const res = await fetch("/api/students/bulk-assign-batch", { cache: "no-store" });
+      const b = await res.json().catch(() => ({})) as { items?: BatchOption[] };
+      if (res.ok && Array.isArray(b.items)) setBatches(b.items);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "ASSIGN_FAILED");
+    } finally {
+      setAssignBusy(false);
+    }
+  }
+
   return (
     <div className="student-directory-full">
       {error && <p className="form-error">{error}</p>}
+      {notice && <p className="toast-message">{notice}</p>}
       <div className="student-bulk-bar">
         <span>
           {selected.size
             ? `${selected.size} selected`
-            : "Select rows to delete multiple students"}
+            : "Select rows to delete or assign students to a batch"}
         </span>
-        <button
-          type="button"
-          className="secondary-action danger-action"
-          disabled={busy || selected.size === 0}
-          onClick={() => void deleteSelected()}
-        >
-          {busy
-            ? "Deleting…"
-            : `Delete selected${selected.size ? ` (${selected.size})` : ""}`}
-        </button>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <button
+            type="button"
+            className="secondary-action danger-action"
+            disabled={busy || selected.size === 0}
+            onClick={() => void deleteSelected()}
+          >
+            {busy
+              ? "Deleting…"
+              : `Delete selected${selected.size ? ` (${selected.size})` : ""}`}
+          </button>
+        </div>
       </div>
+      {selected.size > 0 && (
+        <div className="erp-card" style={{ marginBottom: 12 }}>
+          <div className="erp-card-head" style={{ alignItems: "flex-end", gap: 12, flexWrap: "wrap" }}>
+            <div>
+              <h3 style={{ margin: 0 }}>Assign selected students to batch</h3>
+              <p style={{ margin: "4px 0 0" }}>
+                {selectedCourses.length > 1
+                  ? `Selected students span multiple courses (${selectedCourses.join(", ")}). Select students from one course to assign.`
+                  : "Students can belong to multiple batches. Select a target batch; already-assigned-in-target students will be safely rejected."}
+              </p>
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              <select className="filter-select" value={selectedBatchId} onChange={(e) => setSelectedBatchId(e.target.value)} disabled={!canAssign || assignBusy}>
+                <option value="">Select available batch</option>
+                {compatibleBatches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.batchCode} — {b.courseCode || "No course"} ({b.name}){b.remaining === null ? "" : ` · ${b.remaining} seats left`}
+                  </option>
+                ))}
+              </select>
+              <button type="button" className="primary-action" disabled={!canAssign || !selectedBatchId || assignBusy} onClick={() => void assignSelected()}>
+                {assignBusy ? "Assigning..." : "Send to Batch"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <div className="student-table-wrap">
         <table className="student-table">
           <thead>

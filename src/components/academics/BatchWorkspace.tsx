@@ -1,0 +1,341 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import WeeklyTimetableGrid, { selectionKey } from "@/components/academics/WeeklyTimetableGrid";
+import type { SlotColumn } from "@/lib/timetable";
+import { formatINR } from "@/lib/format";
+
+type CourseOption = { code: string; name: string };
+type FacultyOption = { id: string; name: string };
+type Slot = { day: string; startTime: string; endTime: string; room: string; note: string; workArea?: string; series?: string };
+export type BatchWorkspaceData = {
+  id: string; code: string; name: string; courseCode: string; courseName: string;
+  facultyId: string; facultyName: string; startDate: string; endDate: string; capacity: number;
+  status: string; room: string; notes: string; schedule: Slot[]; active: boolean;
+};
+type RosterRow = {
+  index: number; id: string; name: string; stCode: string; formNo: string; mobile: string; course: string; status: string;
+  fee: { totalFee: number; paid: number; due: number; monthlyInstallment: number; monthlyDuePrevious: number; monthlyDueCurrent: number; monthlyDueTotal: number; feeStatus: string };
+};
+type BatchOption = { id: string; batchCode: string; name: string; courseCode: string };
+type AttendanceRow = { id: string; name: string; stCode: string; mobile: string; course: string; status: string; remark: string };
+
+const DAYS = ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"];
+
+export default function BatchWorkspace({ batch, courses, faculty }: { batch: BatchWorkspaceData; courses: CourseOption[]; faculty: FacultyOption[] }) {
+  const [data, setData] = useState(batch);
+  const [roster, setRoster] = useState<RosterRow[]>([]);
+  const [totals, setTotals] = useState({ totalFee: 0, paid: 0, due: 0, monthlyDue: 0 });
+  const [loading, setLoading] = useState(true);
+  const [message, setMessage] = useState("");
+  const [asOf, setAsOf] = useState(() => new Date().toISOString().slice(0,10));
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [occupied, setOccupied] = useState<Record<string, { batchCode: string; batchName: string; status?: string }>>({});
+
+  // attendance
+  const [attDate, setAttDate] = useState(() => new Date().toISOString().slice(0,10));
+  const [attRows, setAttRows] = useState<AttendanceRow[]>([]);
+  const [attSubject, setAttSubject] = useState("");
+  const [attNote, setAttNote] = useState("");
+  const [attBusy, setAttBusy] = useState(false);
+  const [attMsg, setAttMsg] = useState("");
+
+  // actions / contact / movement
+  const [actionStudent, setActionStudent] = useState<RosterRow | null>(null);
+  const [callRemark, setCallRemark] = useState("");
+  const [moveRemark, setMoveRemark] = useState("");
+  const [moveToBatchId, setMoveToBatchId] = useState("");
+  const [allBatches, setAllBatches] = useState<BatchOption[]>([]);
+  const [actionBusy, setActionBusy] = useState(false);
+
+  async function loadRoster(date = asOf) {
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/batches/${batch.id}/roster?date=${encodeURIComponent(date)}`, { cache: "no-store" });
+      const json = await res.json().catch(() => ({})) as { students?: RosterRow[]; totals?: typeof totals; error?: string };
+      if (!res.ok) throw new Error(json.error || "LOAD_FAILED");
+      setRoster(Array.isArray(json.students) ? json.students : []);
+      if (json.totals) setTotals(json.totals);
+    } catch (e) { setMessage(e instanceof Error ? e.message : "LOAD_FAILED"); }
+    finally { setLoading(false); }
+  }
+
+  async function loadOccupied() {
+    const res = await fetch(`/api/batches/occupied?excludeId=${encodeURIComponent(batch.id)}`, { cache: "no-store" });
+    const json = await res.json().catch(() => ({})) as { occupied?: typeof occupied };
+    if (res.ok && json.occupied) setOccupied(json.occupied);
+  }
+
+  async function loadAttendance(date = attDate) {
+    try {
+      const res = await fetch(`/api/batches/${batch.id}/attendance?date=${encodeURIComponent(date)}`, { cache: "no-store" });
+      const json = await res.json().catch(() => ({})) as { students?: AttendanceRow[]; subject?: string; sessionNote?: string; error?: string };
+      if (!res.ok) throw new Error(json.error || "LOAD_FAILED");
+      setAttRows((Array.isArray(json.students) ? json.students : []).map((s) => ({ ...s, status: s.status || "PRESENT", remark: s.remark || "" })));
+      setAttSubject(String(json.subject || ""));
+      setAttNote(String(json.sessionNote || ""));
+    } catch (e) { setAttMsg(e instanceof Error ? e.message : "LOAD_FAILED"); }
+  }
+
+  useEffect(() => { void loadRoster(); void loadOccupied(); void loadAttendance(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await fetch('/api/students/bulk-assign-batch', { cache: 'no-store' });
+        const json = await res.json().catch(() => ({})) as { items?: BatchOption[] };
+        if (res.ok && Array.isArray(json.items)) setAllBatches(json.items.map((b) => ({ id: b.id, batchCode: b.batchCode, name: b.name, courseCode: b.courseCode })));
+      } catch { /* ignore */ }
+    })();
+  }, []);
+
+  const selectedKeys = useMemo(() => data.schedule.filter((s) => s.day && s.startTime && s.workArea).map((s) => selectionKey({ day: s.day, time: s.startTime, workArea: s.workArea || "" })), [data.schedule]);
+
+  function toggleGridSlot(sel: { day: string; time: string; hour: number; workArea: SlotColumn; series: string }) {
+    const k = selectionKey(sel);
+    setData((d) => {
+      const exists = d.schedule.findIndex((s) => selectionKey({ day: s.day, time: s.startTime, workArea: s.workArea || "" }) === k);
+      if (exists >= 0) return { ...d, schedule: d.schedule.filter((_, i) => i !== exists) };
+      return { ...d, schedule: [...d.schedule, { day: sel.day, startTime: sel.time, endTime: sel.time, room: d.room || "", note: "", workArea: sel.workArea, series: sel.series }] };
+    });
+  }
+  function updateSlot(i: number, patch: Partial<Slot>) { setData((d) => ({ ...d, schedule: d.schedule.map((s, idx) => idx === i ? { ...s, ...patch } : s) })); }
+  function removeSlot(i: number) { setData((d) => ({ ...d, schedule: d.schedule.filter((_, idx) => idx !== i) })); }
+
+  async function saveBatch() {
+    setBusy(true); setMessage("");
+    try {
+      const res = await fetch(`/api/batches/${batch.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+      const json = await res.json().catch(() => ({})) as { ok?: boolean; error?: string };
+      if (!res.ok || !json.ok) throw new Error(json.error || "SAVE_FAILED");
+      setMessage("Batch updated."); setEditing(false); await loadOccupied();
+    } catch (e) { setMessage(e instanceof Error ? e.message : "SAVE_FAILED"); }
+    finally { setBusy(false); }
+  }
+
+  async function removeFromBatch(studentId: string, name: string) {
+    if (!window.confirm(`Remove ${name} from this batch? This removes batch membership only. Student record, fees, payments, and history will NOT be deleted.`)) return;
+    const res = await fetch(`/api/batches/${batch.id}/students`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ studentIds: [studentId] }) });
+    const json = await res.json().catch(() => ({})) as { ok?: boolean; error?: string };
+    if (!res.ok || !json.ok) { setMessage(json.error || "REMOVE_FAILED"); return; }
+    setMessage(`${name} removed from batch membership. Student/fee data preserved.`);
+    await loadRoster(asOf); await loadAttendance(attDate);
+  }
+
+  async function deleteBatch() {
+    if (!window.confirm(`Delete/archive batch ${data.code}? This will NOT delete students, fees, payments, attendance, or enrollment records. The batch will be hidden/archived only.`)) return;
+    const res = await fetch(`/api/batches/${batch.id}`, { method: 'DELETE' });
+    const json = await res.json().catch(() => ({})) as { ok?: boolean; error?: string; message?: string };
+    if (!res.ok || !json.ok) { setMessage(json.error || 'DELETE_FAILED'); return; }
+    setMessage(json.message || 'Batch archived. Student/fee data preserved.');
+    setData((d) => ({ ...d, status: 'CANCELLED', active: false }));
+  }
+
+  async function saveCallRemark() {
+    if (!actionStudent) return;
+    setActionBusy(true);
+    try {
+      const res = await fetch(`/api/students/${actionStudent.id}/contact-log`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'CALL', callingRemark: callRemark, remark: callRemark, batchId: batch.id }) });
+      const json = await res.json().catch(() => ({})) as { ok?: boolean; error?: string };
+      if (!res.ok || !json.ok) throw new Error(json.error || 'SAVE_FAILED');
+      setMessage(`Call remark saved for ${actionStudent.name}.`);
+      setCallRemark('');
+    } catch (e) { setMessage(e instanceof Error ? e.message : 'SAVE_FAILED'); }
+    finally { setActionBusy(false); }
+  }
+
+  async function doMovement(action: 'TRANSFERRED' | 'DROPPED_OUT' | 'REJOINED') {
+    if (!actionStudent) return;
+    if ((action === 'TRANSFERRED' || action === 'REJOINED') && !moveToBatchId) { setMessage('Select target batch.'); return; }
+    if (action === 'DROPPED_OUT' && !window.confirm(`Mark ${actionStudent.name} as dropout from this batch? Student/fee records will remain intact.`)) return;
+    setActionBusy(true);
+    try {
+      const res = await fetch(`/api/students/${actionStudent.id}/movement`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, fromBatchId: batch.id, toBatchId: moveToBatchId || undefined, remark: moveRemark }) });
+      const json = await res.json().catch(() => ({})) as { ok?: boolean; error?: string };
+      if (!res.ok || !json.ok) throw new Error(json.error || 'MOVEMENT_FAILED');
+      setMessage(`${actionStudent.name}: ${action.toLowerCase().replace('_', ' ')} saved.`);
+      setActionStudent(null); setMoveRemark(''); setMoveToBatchId('');
+      await loadRoster(asOf); await loadAttendance(attDate);
+    } catch (e) { setMessage(e instanceof Error ? e.message : 'MOVEMENT_FAILED'); }
+    finally { setActionBusy(false); }
+  }
+
+  async function saveAttendance() {
+    setAttBusy(true); setAttMsg("");
+    try {
+      const res = await fetch(`/api/batches/${batch.id}/attendance`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ date: attDate, subject: attSubject, sessionNote: attNote, records: attRows.map((r) => ({ studentId: r.id, status: r.status || "PRESENT", remark: r.remark || "" })) }) });
+      const json = await res.json().catch(() => ({})) as { ok?: boolean; error?: string; saved?: number };
+      if (!res.ok || !json.ok) throw new Error(json.error || "SAVE_FAILED");
+      setAttMsg(`Attendance saved (${json.saved ?? attRows.length} students).`);
+    } catch (e) { setAttMsg(e instanceof Error ? e.message : "SAVE_FAILED"); }
+    finally { setAttBusy(false); }
+  }
+
+  function markAll(status: string) { setAttRows((rows) => rows.map((r) => ({ ...r, status }))); }
+
+  return <section className="page-stack">
+    <div className="erp-card">
+      <div className="erp-card-head">
+        <div>
+          <p className="eyebrow" style={{ margin: 0 }}>Batches / {data.code}</p>
+          <h2 style={{ margin: "4px 0" }}>{data.code} — {data.name}</h2>
+          <p style={{ margin: 0 }}>{data.courseCode ? `${data.courseCode} · ${data.courseName}` : "No course linked"} {data.facultyName ? `· Faculty: ${data.facultyName}` : ""}</p>
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <Link href="/dashboard/batches" className="secondary-action">Back to Batches</Link>
+          <Link href={`/dashboard/batches/${batch.id}/sheet`} className="secondary-action">Printable Batch Sheet</Link>
+          <button type="button" className="secondary-action" onClick={() => setEditing((v) => !v)}>{editing ? "Close edit" : "Edit Batch"}</button>
+          <button type="button" className="secondary-action" onClick={() => { void loadRoster(asOf); void loadAttendance(attDate); }}>Refresh</button>
+          {data.active && data.status !== 'CANCELLED' && <button type="button" className="secondary-action danger-action" onClick={() => void deleteBatch()}>Delete Batch</button>}
+        </div>
+      </div>
+      {message && <p className="toast-message">{message}</p>}
+      <div className="metric-grid">
+        <div className="metric-card"><span>Course</span><b>{data.courseCode || "—"}</b><small>{data.courseName || ""}</small></div>
+        <div className="metric-card"><span>Students</span><b>{roster.length}/{data.capacity || "—"}</b><small>Capacity / assigned</small></div>
+        <div className="metric-card"><span>Total Due</span><b>{formatINR(totals.due)}</b><small>As of {asOf}</small></div>
+        <div className="metric-card"><span>Collected</span><b>{formatINR(totals.paid)}</b><small>Total fee {formatINR(totals.totalFee)}</small></div>
+      </div>
+    </div>
+
+    {editing && <div className="erp-card">
+      <div className="erp-card-head"><div><h3>Edit batch</h3><p>Update batch master and schedule slots. Occupied slots from other active batches are locked.</p></div></div>
+      <div className="student-form-grid">
+        <label>Batch name<input value={data.name} onChange={(e) => setData({ ...data, name: e.target.value })} /></label>
+        <label>Course<select value={data.courseCode} onChange={(e) => setData({ ...data, courseCode: e.target.value })}><option value="">No course linked</option>{courses.map((c)=><option key={c.code} value={c.code}>{c.code} — {c.name}</option>)}</select></label>
+        <label>Faculty<select value={data.facultyId} onChange={(e) => setData({ ...data, facultyId: e.target.value })}><option value="">Unassigned</option>{faculty.map((f)=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
+        <label>Status<select value={data.status} onChange={(e) => setData({ ...data, status: e.target.value })}><option value="PLANNED">Planned</option><option value="ACTIVE">Active</option><option value="COMPLETED">Completed</option><option value="CANCELLED">Cancelled</option></select></label>
+        <label>Capacity<input type="number" min={0} value={data.capacity} onChange={(e) => setData({ ...data, capacity: Number(e.target.value) })} /></label>
+        <label>Room<input value={data.room} onChange={(e) => setData({ ...data, room: e.target.value })} /></label>
+        <label>Start date<input type="date" value={data.startDate} onChange={(e) => setData({ ...data, startDate: e.target.value })} /></label>
+        <label>End date<input type="date" value={data.endDate} onChange={(e) => setData({ ...data, endDate: e.target.value })} /></label>
+        <label className="form-full">Notes<textarea rows={2} value={data.notes} onChange={(e) => setData({ ...data, notes: e.target.value })} /></label>
+      </div>
+      <div style={{ marginTop: 16 }}>
+        <WeeklyTimetableGrid occupied={occupied} selectedKeys={selectedKeys} onToggle={toggleGridSlot} title="BATCH SCHEDULE — SELECT SLOTS" subtitle="Occupied slots from other active batches are locked." />
+        <div style={{ marginTop: 12 }}>
+          <h4 style={{ margin: "0 0 8px" }}>Selected / manual slots</h4>
+          {data.schedule.length ? <div className="student-table-wrap"><table className="student-table">
+            <thead><tr><th>Day</th><th>Time</th><th>End</th><th>Work area</th><th>Series</th><th>Room</th><th>Note</th><th></th></tr></thead>
+            <tbody>{data.schedule.map((slot, i) => <tr key={i}>
+              <td><select value={slot.day} onChange={(e)=>updateSlot(i,{day:e.target.value})}>{DAYS.map((d)=><option key={d} value={d}>{d}</option>)}</select></td>
+              <td><input value={slot.startTime} onChange={(e)=>updateSlot(i,{startTime:e.target.value})} /></td>
+              <td><input value={slot.endTime} onChange={(e)=>updateSlot(i,{endTime:e.target.value})} /></td>
+              <td><input value={slot.workArea||""} onChange={(e)=>updateSlot(i,{workArea:e.target.value})} /></td>
+              <td><input value={slot.series||""} onChange={(e)=>updateSlot(i,{series:e.target.value})} /></td>
+              <td><input value={slot.room} onChange={(e)=>updateSlot(i,{room:e.target.value})} /></td>
+              <td><input value={slot.note} onChange={(e)=>updateSlot(i,{note:e.target.value})} /></td>
+              <td><button type="button" className="table-link" onClick={()=>removeSlot(i)}>Remove</button></td>
+            </tr>)}</tbody>
+          </table></div> : <p className="empty-copy">No slots selected.</p>}
+        </div>
+      </div>
+      <div className="form-actions"><button type="button" className="primary-action" disabled={busy} onClick={() => void saveBatch()}>{busy ? "Saving..." : "Save batch"}</button></div>
+    </div>}
+
+    <div className="erp-card">
+      <div className="erp-card-head">
+        <div><h3>Batch sheet / roster</h3><p>Assigned students with live fee summary (authoritative fee logic). Removing a student removes batch membership only; student/fee/payment data remains intact.</p></div>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <label style={{ display: "flex", gap: 6, alignItems: "center" }}><span className="muted">As of</span><input type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} /></label>
+          <button type="button" className="secondary-action" onClick={() => void loadRoster(asOf)}>Apply</button>
+        </div>
+      </div>
+      <div className="student-table-wrap"><table className="student-table">
+        <thead><tr><th>#</th><th>Student</th><th>Mobile</th><th>Course</th><th>Total fee</th><th>Paid</th><th>Due</th><th>Monthly inst.</th><th>Monthly due</th><th>Status</th><th>Actions</th></tr></thead>
+        <tbody>{roster.map((r) => <tr key={r.id}>
+          <td className="tabular-nums">{r.index}</td>
+          <td><b>{r.name}</b><div className="muted" style={{ fontSize: 12 }}>{r.stCode || r.formNo || "—"}</div></td>
+          <td className="tabular-nums">{r.mobile ? <a href={`tel:${r.mobile}`} style={{ color: '#1d4ed8', textDecoration: 'none' }}>{r.mobile}</a> : "—"}</td>
+          <td>{r.course || "—"}</td>
+          <td className="tabular-nums">{formatINR(r.fee.totalFee)}</td>
+          <td className="tabular-nums">{formatINR(r.fee.paid)}</td>
+          <td className="tabular-nums" style={{ color: r.fee.due > 0 ? "#b91c1c" : "#166534", fontWeight: 700 }}>{formatINR(r.fee.due)}</td>
+          <td className="tabular-nums">{r.fee.monthlyInstallment ? formatINR(r.fee.monthlyInstallment) : "—"}</td>
+          <td className="tabular-nums"><div>{formatINR(r.fee.monthlyDueTotal)}</div><div className="muted" style={{ fontSize: 11 }}>Prev {formatINR(r.fee.monthlyDuePrevious)} · Cur {formatINR(r.fee.monthlyDueCurrent)}</div></td>
+          <td><span className={`status-pill ${r.fee.due <= 0 ? "ok" : "warn"}`}>{r.fee.feeStatus}</span></td>
+          <td>
+            <div className="id-row-action">
+              <Link href={`/dashboard/students/${encodeURIComponent(r.stCode || r.id)}`} className="table-link">Profile</Link>
+              <details className="inline-menu">
+                <summary className="table-link" style={{ listStyle: 'none', cursor: 'pointer' }}>⋮</summary>
+                <div className="inline-menu-panel">
+                  <button type="button" className="table-link" onClick={() => { setActionStudent(r); setCallRemark(''); setMoveRemark(''); setMoveToBatchId(''); }}>Call / Move / Dropout</button>
+                  <button type="button" className="table-link" onClick={() => void removeFromBatch(r.id, r.name)}>Remove from batch</button>
+                </div>
+              </details>
+            </div>
+          </td>
+        </tr>)}</tbody>
+      </table></div>
+      {loading && <p className="empty-copy">Loading roster...</p>}
+      {!loading && !roster.length && <p className="empty-copy">No students assigned to this batch yet. Use Students page bulk-assign (select unassigned students) to send them here.</p>}
+    </div>
+
+    <div className="erp-card">
+      <div className="erp-card-head">
+        <div><h3>Batch attendance</h3><p>Mark attendance for assigned students. Saving is additive/upsert by batch+date+subject and does not affect fees/student records.</p></div>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <label style={{ display: "flex", gap: 6, alignItems: "center" }}><span className="muted">Date</span><input type="date" value={attDate} onChange={(e) => setAttDate(e.target.value)} /></label>
+          <button type="button" className="secondary-action" onClick={() => void loadAttendance(attDate)}>Load</button>
+        </div>
+      </div>
+      <div className="filter-row">
+        <input className="search-input" placeholder="Subject / session (optional)" value={attSubject} onChange={(e) => setAttSubject(e.target.value)} />
+        <input className="search-input" placeholder="Session note (optional)" value={attNote} onChange={(e) => setAttNote(e.target.value)} />
+        <button type="button" className="secondary-action" onClick={() => markAll("PRESENT")}>Mark all present</button>
+        <button type="button" className="secondary-action" onClick={() => markAll("ABSENT")}>Mark all absent</button>
+      </div>
+      {attMsg && <p className="toast-message">{attMsg}</p>}
+      <div className="student-table-wrap"><table className="student-table">
+        <thead><tr><th>#</th><th>Student</th><th>Mobile</th><th>Status</th><th>Remark</th></tr></thead>
+        <tbody>{attRows.map((r, i) => <tr key={r.id}>
+          <td className="tabular-nums">{i + 1}</td>
+          <td><b>{r.name}</b><div className="muted" style={{ fontSize: 12 }}>{r.stCode || "—"}</div></td>
+          <td className="tabular-nums">{r.mobile ? <a href={`tel:${r.mobile}`} style={{ color: '#1d4ed8', textDecoration: 'none' }}>{r.mobile}</a> : "—"}</td>
+          <td><select value={r.status || "PRESENT"} onChange={(e) => setAttRows((rows) => rows.map((x) => x.id === r.id ? { ...x, status: e.target.value } : x))}><option value="PRESENT">Present</option><option value="ABSENT">Absent</option><option value="LATE">Late</option><option value="LEAVE">Leave</option></select></td>
+          <td><input value={r.remark || ""} onChange={(e) => setAttRows((rows) => rows.map((x) => x.id === r.id ? { ...x, remark: e.target.value } : x))} placeholder="Optional remark" /></td>
+        </tr>)}</tbody>
+      </table></div>
+      {!attRows.length && <p className="empty-copy">No students in this batch to mark attendance.</p>}
+      <div className="form-actions"><button type="button" className="primary-action" disabled={attBusy || attRows.length === 0} onClick={() => void saveAttendance()}>{attBusy ? "Saving..." : "Save attendance"}</button></div>
+    </div>
+    {actionStudent && <div className="erp-card" style={{ border: '2px solid #2563eb' }}>
+      <div className="erp-card-head">
+        <div>
+          <h3 style={{ margin: 0 }}>Student actions — {actionStudent.name}</h3>
+          <p style={{ margin: '4px 0 0' }}>{actionStudent.stCode || '—'} · {actionStudent.mobile || 'No mobile'} · {actionStudent.course || '—'}</p>
+        </div>
+        <button type="button" className="secondary-action" onClick={() => setActionStudent(null)}>Close</button>
+      </div>
+
+      <div className="student-form-grid">
+        <div className="erp-card" style={{ margin: 0 }}>
+          <h4 style={{ marginTop: 0 }}>Call / remark</h4>
+          <p className="muted" style={{ marginTop: 0 }}>Click mobile to call. Save calling remark to student profile.</p>
+          <p>{actionStudent.mobile ? <a className="primary-action" href={`tel:${actionStudent.mobile}`}>Call {actionStudent.mobile}</a> : <span className="muted">No mobile number</span>}</p>
+          <label>Calling remark<textarea rows={3} value={callRemark} onChange={(e) => setCallRemark(e.target.value)} placeholder="What happened on the call..." /></label>
+          <div className="form-actions"><button type="button" className="primary-action" disabled={actionBusy || !callRemark.trim()} onClick={() => void saveCallRemark()}>Save remark</button></div>
+        </div>
+
+        <div className="erp-card" style={{ margin: 0 }}>
+          <h4 style={{ marginTop: 0 }}>Batch movement / dropout</h4>
+          <p className="muted" style={{ marginTop: 0 }}>Movement keeps student, fee, payment, and attendance records intact.</p>
+          <label>Target batch (for transfer/rejoin)
+            <select value={moveToBatchId} onChange={(e) => setMoveToBatchId(e.target.value)}>
+              <option value="">Select batch</option>
+              {allBatches.filter((b) => b.id !== batch.id).map((b) => <option key={b.id} value={b.id}>{b.batchCode} — {b.name} {b.courseCode ? `(${b.courseCode})` : ''}</option>)}
+            </select>
+          </label>
+          <label>Remark<textarea rows={2} value={moveRemark} onChange={(e) => setMoveRemark(e.target.value)} placeholder="Reason / note" /></label>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button type="button" className="secondary-action" disabled={actionBusy} onClick={() => void doMovement('TRANSFERRED')}>Transfer to selected batch</button>
+            <button type="button" className="secondary-action danger-action" disabled={actionBusy} onClick={() => void doMovement('DROPPED_OUT')}>Mark Dropout</button>
+          </div>
+        </div>
+      </div>
+    </div>}
+  </section>;
+}

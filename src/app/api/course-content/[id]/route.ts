@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requirePermission } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
+import Course from "@/models/Course";
+import Subject from "@/models/Subject";
 import CourseContent from "@/models/CourseContent";
 
 export const runtime = "nodejs";
@@ -66,8 +68,20 @@ export async function PATCH(request: Request, { params }: Params) {
     const content = await findContent(id);
     if (!content) return NextResponse.json({ ok: false, error: "CONTENT_NOT_FOUND" }, { status: 404 });
     const d = parsed.data;
-    if (d.courseCode !== undefined) content.courseCode = d.courseCode.toUpperCase();
-    if (d.subjectCode !== undefined) content.subjectCode = d.subjectCode.toUpperCase();
+    const nextCourseCode = (d.courseCode ?? content.courseCode).toUpperCase();
+    const nextSubjectCode = (d.subjectCode ?? content.subjectCode ?? "").toUpperCase();
+    const course = await Course.findOne({ code: nextCourseCode, branchId: "ISLAMPUR" }).select("_id").lean();
+    if (!course) return NextResponse.json({ ok: false, error: "COURSE_NOT_FOUND" }, { status: 400 });
+    if (nextSubjectCode) {
+      const subject = await Subject.findOne({ code: nextSubjectCode, branchId: "ISLAMPUR" }).select("_id courseCode").lean();
+      if (!subject) return NextResponse.json({ ok: false, error: "SUBJECT_NOT_FOUND" }, { status: 400 });
+      const subjectCourse = String((subject as Record<string, unknown>).courseCode || "").toUpperCase();
+      if (subjectCourse && subjectCourse !== nextCourseCode) {
+        return NextResponse.json({ ok: false, error: "SUBJECT_COURSE_MISMATCH" }, { status: 400 });
+      }
+    }
+    if (d.courseCode !== undefined) content.courseCode = nextCourseCode;
+    if (d.subjectCode !== undefined) content.subjectCode = nextSubjectCode;
     if (d.title !== undefined) content.title = d.title;
     if (d.term !== undefined) content.term = d.term;
     if (d.description !== undefined) content.description = d.description;
@@ -90,6 +104,8 @@ export async function DELETE(_request: Request, { params }: Params) {
     const { id } = await params;
     const content = await findContent(id);
     if (!content) return NextResponse.json({ ok: false, error: "CONTENT_NOT_FOUND" }, { status: 404 });
+    // Soft archive only: preserves syllabus history and any future progress references.
+    if (!content.active) return NextResponse.json({ ok: true, archived: true, alreadyArchived: true });
     content.active = false;
     await content.save();
     return NextResponse.json({ ok: true, archived: true });

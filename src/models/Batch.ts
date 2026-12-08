@@ -1,0 +1,44 @@
+import mongoose, { Schema, type InferSchemaType, type Model } from "mongoose";
+
+const slotSchema = new Schema(
+  {
+    day: { type: String, required: true, trim: true },
+    startTime: { type: String, required: true, trim: true },
+    endTime: { type: String, required: true, trim: true },
+    room: { type: String, default: "", trim: true },
+    note: { type: String, default: "", trim: true },
+    workArea: { type: String, default: "", trim: true }, // T1/T2/L1/L2/L3/L4 (optional, additive)
+    series: { type: String, default: "", trim: true },   // A/B/C/S code (optional, additive)
+  },
+  { _id: false }
+);
+
+const schema = new Schema(
+  {
+    code: { type: String, required: true, trim: true, uppercase: true, unique: true, index: true, maxlength: 40 },
+    name: { type: String, required: true, trim: true, maxlength: 180 },
+    courseId: { type: Schema.Types.ObjectId, ref: "Course", index: true },
+    courseCode: { type: String, default: "", trim: true, uppercase: true, index: true },
+    courseName: { type: String, default: "", trim: true, maxlength: 180 },
+    facultyId: { type: Schema.Types.ObjectId, ref: "Employee", index: true },
+    facultyName: { type: String, default: "", trim: true, maxlength: 160 },
+    startDate: { type: Date, default: null },
+    endDate: { type: Date, default: null },
+    capacity: { type: Number, default: 0, min: 0, max: 5000 },
+    status: { type: String, enum: ["PLANNED", "ACTIVE", "COMPLETED", "CANCELLED"], default: "PLANNED", index: true },
+    room: { type: String, default: "", trim: true, maxlength: 80 },
+    notes: { type: String, default: "", trim: true, maxlength: 2000 },
+    schedule: { type: [slotSchema], default: [] },
+    active: { type: Boolean, default: true, index: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+    updatedBy: { type: Schema.Types.ObjectId, ref: "User" },
+  },
+  { timestamps: true, strict: "throw" }
+);
+
+schema.index({ courseCode: 1, name: 1 });
+schema.index({ status: 1, active: 1, createdAt: -1 });
+
+export type BatchDocument = InferSchemaType<typeof schema>;
+const Batch = (mongoose.models.Batch as Model<BatchDocument>) || mongoose.model<BatchDocument>("Batch", schema);
+export default Batch;

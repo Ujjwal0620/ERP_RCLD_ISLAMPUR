@@ -4,6 +4,11 @@ import { z } from "zod";
 import { requirePermission } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
 import Course from "@/models/Course";
+import Subject from "@/models/Subject";
+import CourseContent from "@/models/CourseContent";
+import Student from "@/models/Student";
+import Enrollment from "@/models/Enrollment";
+import { invalidateCourseOptions } from "@/lib/course-options";
 
 export const runtime = "nodejs";
 
@@ -14,7 +19,8 @@ async function findCourse(id: string) {
     const byId = await Course.findById(id);
     if (byId) return byId;
   }
-  return Course.findOne({ $or: [{ code: id.toUpperCase() }, { aliases: id.toUpperCase() }] });
+  const code = decodeURIComponent(id).toUpperCase().trim();
+  return Course.findOne({ $or: [{ code }, { aliases: code }] });
 }
 
 const updateSchema = z.object({
@@ -37,6 +43,20 @@ const updateSchema = z.object({
   active: z.boolean().optional()
 });
 
+function escapeRegex(value: string) { return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
+
+async function courseReferences(course: { _id: unknown; code: string; name: string }) {
+  const code = String(course.code || "").toUpperCase();
+  const name = String(course.name || "");
+  const [subjects, syllabus, students, enrollments] = await Promise.all([
+    Subject.countDocuments({ branchId: "ISLAMPUR", courseCode: code }),
+    CourseContent.countDocuments({ branchId: "ISLAMPUR", courseCode: code }),
+    Student.countDocuments({ $or: [{ courseCode: code }, { course: code }, { courseName: name }] }),
+    Enrollment.countDocuments({ $or: [{ courseId: course._id }, { courseNameSnapshot: code }, { courseNameSnapshot: name }] }),
+  ]);
+  return { subjects, syllabus, students, enrollments, total: subjects + syllabus + students + enrollments };
+}
+
 export async function GET(_request: Request, { params }: Params) {
   try {
     await requirePermission("courses.read");
@@ -44,7 +64,13 @@ export async function GET(_request: Request, { params }: Params) {
     const { id } = await params;
     const course = await findCourse(id);
     if (!course) return NextResponse.json({ ok: false, error: "COURSE_NOT_FOUND" }, { status: 404 });
-    return NextResponse.json({ ok: true, course });
+    const code = String(course.code || "").toUpperCase();
+    const [subjects, syllabus, references] = await Promise.all([
+      Subject.find({ branchId: "ISLAMPUR", courseCode: code }).sort({ name: 1 }).select("code name courseCode active chapters").lean(),
+      CourseContent.find({ branchId: "ISLAMPUR", courseCode: code }).sort({ title: 1 }).select("title term subjectCode active modules").lean(),
+      courseReferences({ _id: course._id, code, name: String(course.name || "") }),
+    ]);
+    return NextResponse.json({ ok: true, course, subjects, syllabus, references });
   } catch (error) {
     const message = error instanceof Error ? error.message : "COURSE_LOAD_FAILED";
     const status = message === "UNAUTHENTICATED" ? 401 : message === "FORBIDDEN" ? 403 : 500;
@@ -63,9 +89,13 @@ export async function PATCH(request: Request, { params }: Params) {
     }
     const course = await findCourse(id);
     if (!course) return NextResponse.json({ ok: false, error: "COURSE_NOT_FOUND" }, { status: 404 });
-
     const d = parsed.data;
-    if (d.name !== undefined) course.name = d.name;
+    if (d.name !== undefined) {
+      const nextName = d.name.trim();
+      const dup = await Course.findOne({ _id: { $ne: course._id }, branchId: "ISLAMPUR", name: new RegExp(`^${escapeRegex(nextName)}$`, "i") }).select("_id").lean();
+      if (dup) return NextResponse.json({ ok: false, error: "COURSE_NAME_EXISTS" }, { status: 409 });
+      course.name = nextName;
+    }
     if (d.category !== undefined) course.category = d.category;
     if (d.durationMonths !== undefined) course.durationMonths = d.durationMonths;
     if (d.classesPerWeek !== undefined) course.classesPerWeek = d.classesPerWeek;
@@ -84,6 +114,7 @@ export async function PATCH(request: Request, { params }: Params) {
     if (d.active !== undefined) course.active = d.active;
     course.updatedBy = new mongoose.Types.ObjectId(actor.id) as never;
     await course.save();
+    invalidateCourseOptions();
     return NextResponse.json({ ok: true, course });
   } catch (error) {
     const message = error instanceof Error ? error.message : "COURSE_UPDATE_FAILED";
@@ -99,9 +130,15 @@ export async function DELETE(_request: Request, { params }: Params) {
     const { id } = await params;
     const course = await findCourse(id);
     if (!course) return NextResponse.json({ ok: false, error: "COURSE_NOT_FOUND" }, { status: 404 });
+    const refs = await courseReferences({ _id: course._id, code: String(course.code || ""), name: String(course.name || "") });
+    // Never hard-delete: courses are referenced by historical student/enrollment/subject/syllabus records.
+    if (!course.active) {
+      return NextResponse.json({ ok: true, archived: true, alreadyArchived: true, references: refs });
+    }
     course.active = false;
     await course.save();
-    return NextResponse.json({ ok: true, archived: true });
+    invalidateCourseOptions();
+    return NextResponse.json({ ok: true, archived: true, references: refs });
   } catch (error) {
     const message = error instanceof Error ? error.message : "COURSE_DELETE_FAILED";
     const status = message === "UNAUTHENTICATED" ? 401 : message === "FORBIDDEN" ? 403 : 500;

@@ -20,6 +20,8 @@ import { GraduationCap, Wallet, Fingerprint, ArrowLeft } from "lucide-react";
 import IdCardModalButton from "@/components/id-card/IdCardModalButton";
 import StudentProfileHero from "@/components/students/profile/StudentProfileHero";
 import StudentPersonalDetails from "@/components/students/profile/StudentPersonalDetails";
+import StudentContactHistory from "@/components/students/profile/StudentContactHistory";
+import StudentMovementHistory from "@/components/students/profile/StudentMovementHistory";
 import FeeLedgerClient, {
   type LedgerRow,
 } from "@/components/students/FeeLedgerClient";
@@ -677,6 +679,13 @@ export default async function StudentProfilePage({
             }
           />
         </>
+      )}
+
+      {tab === "overview" && (
+        <div className="student-form-grid">
+          <StudentContactHistory studentId={studentId} />
+          <StudentMovementHistory studentId={studentId} />
+        </div>
       )}
 
       {tab === "fees" && (

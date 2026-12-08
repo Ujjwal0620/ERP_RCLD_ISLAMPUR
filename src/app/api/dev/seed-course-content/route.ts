@@ -9,17 +9,25 @@ import Subject from "@/models/Subject";
 
 export const runtime = "nodejs";
 
+/**
+ * Idempotent, non-destructive seed.
+ * - Inserts missing catalog courses/subjects/syllabus only.
+ * - NEVER overwrites user-edited existing records.
+ * - Locked behind courses.manage permission (admin/staff with manage rights).
+ */
 export async function POST() {
   try {
     const actor = await requirePermission("courses.manage");
     await connectToDatabase();
 
-    let courses = 0;
+    let coursesInserted = 0;
+    let coursesSkipped = 0;
     for (const item of courseCatalog) {
-      await Course.updateOne(
+      const result = await Course.updateOne(
         { code: item.code },
         {
-          $set: {
+          $setOnInsert: {
+            code: item.code,
             name: item.name,
             category: item.category,
             durationMonths: item.durationMonths,
@@ -37,22 +45,25 @@ export async function POST() {
             aliases: item.aliases,
             active: true,
             branchId: "ISLAMPUR",
+            createdBy: actor.id,
             updatedBy: actor.id
-          },
-          $setOnInsert: { createdBy: actor.id }
+          }
         },
         { upsert: true, runValidators: true }
       );
-      courses += 1;
+      if (result.upsertedCount > 0) coursesInserted += 1;
+      else coursesSkipped += 1;
     }
 
-    let contents = 0;
-    let subjects = 0;
+    let contentsInserted = 0;
+    let contentsSkipped = 0;
+    let subjectsInserted = 0;
+    let subjectsSkipped = 0;
     for (const item of courseContentSeed) {
-      await CourseContent.updateOne(
-        { courseCode: item.courseCode, title: item.title },
+      const contentResult = await CourseContent.updateOne(
+        { courseCode: item.courseCode, title: item.title, branchId: "ISLAMPUR" },
         {
-          $set: {
+          $setOnInsert: {
             courseCode: item.courseCode,
             subjectCode: item.subjectCode,
             title: item.title,
@@ -61,18 +72,20 @@ export async function POST() {
             modules: item.modules,
             active: true,
             branchId: "ISLAMPUR",
+            createdBy: actor.id,
             updatedBy: actor.id
-          },
-          $setOnInsert: { createdBy: actor.id }
+          }
         },
         { upsert: true, runValidators: true }
       );
-      contents += 1;
+      if (contentResult.upsertedCount > 0) contentsInserted += 1;
+      else contentsSkipped += 1;
 
-      await Subject.updateOne(
-        { code: item.subjectCode },
+      const subjectResult = await Subject.updateOne(
+        { code: item.subjectCode, branchId: "ISLAMPUR" },
         {
-          $set: {
+          $setOnInsert: {
+            code: item.subjectCode,
             name: item.title,
             courseCode: item.courseCode,
             description: item.description,
@@ -86,16 +99,23 @@ export async function POST() {
             requiredSkills: [],
             active: true,
             branchId: "ISLAMPUR",
+            createdBy: actor.id,
             updatedBy: actor.id
-          },
-          $setOnInsert: { createdBy: actor.id }
+          }
         },
         { upsert: true, runValidators: true }
       );
-      subjects += 1;
+      if (subjectResult.upsertedCount > 0) subjectsInserted += 1;
+      else subjectsSkipped += 1;
     }
 
-    return NextResponse.json({ ok: true, courses, contents, subjects });
+    return NextResponse.json({
+      ok: true,
+      mode: "insert-missing-only",
+      courses: { inserted: coursesInserted, skipped: coursesSkipped },
+      contents: { inserted: contentsInserted, skipped: contentsSkipped },
+      subjects: { inserted: subjectsInserted, skipped: subjectsSkipped }
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : "SEED_FAILED";
     const status = message === "UNAUTHENTICATED" ? 401 : message === "FORBIDDEN" ? 403 : 500;

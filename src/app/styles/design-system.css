@@ -407,3 +407,79 @@
     -webkit-print-color-adjust: exact;
   }
 }
+
+/* Academics structured builders */
+.metric-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
+.metric-card{background:var(--surface,#fff);border:1px solid var(--line,#e5e7eb);border-radius:12px;padding:14px 16px}
+.metric-card span{display:block;font-size:12px;color:var(--muted,#64748b);margin-bottom:4px}
+.metric-card b{font-size:22px;line-height:1.1}
+.filter-row{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 14px}
+.filter-row .search-input{flex:1;min-width:220px}
+.chip-select{display:flex;flex-direction:column;gap:10px;padding:10px;border:1px solid var(--line,#dbe2ea);border-radius:10px;background:var(--surface-alt,#fafcff)}
+.chip-list{display:flex;flex-wrap:wrap;gap:8px;min-height:32px;align-items:center}
+.chip-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;background:#eef4ff;border:1px solid #cfe0ff;font-size:12px;font-weight:600}
+.chip-remove{border:0;background:transparent;color:inherit;cursor:pointer;display:inline-flex;padding:0}
+.chip-input-row{display:flex;gap:8px;align-items:center}
+.chip-input-row input{flex:1}
+.chip-options{display:flex;flex-wrap:wrap;gap:8px;max-height:140px;overflow:auto}
+.chip-option{border:1px solid var(--line,#dbe2ea);background:#fff;border-radius:999px;padding:5px 10px;font-size:12px;cursor:pointer}
+.chip-option:hover{background:#f5f9ff}
+.bulk-modal{max-width:900px;width:min(96vw,900px)}
+.bulk-options{display:flex;gap:16px;flex-wrap:wrap;margin:10px 0}
+.bulk-preview{margin-top:12px}
+.bulk-preview-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.chapter-rows,.topic-rows{display:flex;flex-direction:column;gap:10px}
+.chapter-row,.topic-row{display:grid;grid-template-columns:44px 1fr 1fr auto;gap:8px;align-items:start;padding:10px;border:1px solid var(--line,#e5e7eb);border-radius:10px;background:#fff}
+.topic-row{grid-template-columns:44px 1.2fr 1fr auto}
+.row-index{display:inline-flex;align-items:center;justify-content:center;min-width:34px;height:34px;border-radius:8px;background:#f3f6fb;font-weight:700;font-size:12px}
+.row-actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.quick-add-row{display:grid;grid-template-columns:1fr 1fr auto;gap:8px;margin:10px 0}
+.module-card{border:1px solid var(--line,#e5e7eb);border-radius:12px;background:#fff;margin-bottom:12px}
+.module-card-head{display:flex;gap:10px;align-items:center;padding:12px 14px;border-bottom:1px solid var(--line,#eef2f7);flex-wrap:wrap}
+.module-card-body{padding:14px}
+.inline-banner{padding:10px 12px;border-radius:10px;background:#f6fbff;border:1px solid #d8e8ff;color:#24456f}
+.muted{color:var(--muted,#64748b)}
+@media (max-width:900px){.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.chapter-row,.topic-row,.quick-add-row{grid-template-columns:1fr}}
+
+/* ===== Weekly Timetable Grid (academics/batches only, scoped) ===== */
+.rcld-tt-wrap{border:1px solid #cfd7e3;border-radius:14px;background:#fff;overflow:hidden;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+.rcld-tt-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;padding:14px 16px;border-bottom:2px solid #1e3a5f;background:linear-gradient(180deg,#f8fbff,#f1f5f9)}
+.rcld-tt-title{font-size:18px;font-weight:800;letter-spacing:.04em;color:#102a43}
+.rcld-tt-sub{font-size:12px;color:#5b6b7f;margin-top:4px;font-weight:600;letter-spacing:.02em}
+.rcld-tt-legend{display:flex;gap:12px;flex-wrap:wrap;align-items:center;font-size:12px;color:#334155}
+.rcld-tt-leg{display:inline-flex;gap:6px;align-items:center}
+.rcld-tt-swatch{width:14px;height:14px;border-radius:4px;border:1px solid #94a3b8;display:inline-block}
+.rcld-tt-swatch.avail{background:#f8fbff}
+.rcld-tt-swatch.sel{background:#dbeafe;border-color:#2563eb}
+.rcld-tt-swatch.occ{background:#fee2e2;border-color:#dc2626}
+.rcld-tt-scroll{overflow:auto;max-width:100%}
+.rcld-tt-table{width:100%;border-collapse:collapse;min-width:980px;table-layout:fixed;font-size:12px}
+.rcld-tt-table th,.rcld-tt-table td{border:1px solid #94a3b8;padding:0;text-align:center;vertical-align:middle}
+.rcld-tt-table thead th{position:sticky;top:0;z-index:2;background:#eaf1f8;color:#102a43;font-weight:800;border-bottom:2px solid #475569}
+.rcld-tt-day-col{width:120px}
+.rcld-tt-time-col{width:150px}
+.rcld-tt-wa{padding:8px 6px}
+.rcld-tt-wa.theory{background:#eef6ff}
+.rcld-tt-wa.lab{background:#f6f7fb}
+.rcld-tt-wa-main{font-size:14px;line-height:1.1}
+.rcld-tt-wa-sub{font-size:10px;color:#64748b;margin-top:2px;letter-spacing:.03em}
+.rcld-tt-day{background:#f8fafc;font-weight:800;color:#0f172a;width:120px;border-right:2px solid #64748b}
+.rcld-tt-day-text{display:inline-block;padding:10px 4px;letter-spacing:.04em}
+.rcld-tt-time{background:#fff;font-weight:700;color:#334155;padding:8px 6px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.rcld-tt-day-end td,.rcld-tt-day-end th{border-bottom:2px solid #64748b}
+.rcld-tt-cell{padding:0;min-width:120px}
+.rcld-tt-cell-btn{width:100%;min-height:46px;border:0;background:transparent;padding:6px 4px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font:inherit;color:inherit}
+.rcld-tt-cell.available .rcld-tt-cell-btn{background:#fbfdff}
+.rcld-tt-cell.available.clickable .rcld-tt-cell-btn:hover{background:#eff6ff;cursor:pointer}
+.rcld-tt-cell.theory.available .rcld-tt-cell-btn{background:#fcfeff}
+.rcld-tt-cell.lab.available .rcld-tt-cell-btn{background:#fafbff}
+.rcld-tt-cell.selected .rcld-tt-cell-btn{background:#dbeafe;box-shadow:inset 0 0 0 2px #2563eb}
+.rcld-tt-cell.selected .rcld-tt-series{color:#1d4ed8}
+.rcld-tt-cell.occupied .rcld-tt-cell-btn{background:#fef2f2;color:#991b1b;cursor:not-allowed}
+.rcld-tt-cell.occupied .rcld-tt-series{color:#b91c1c}
+.rcld-tt-series{font-size:14px;font-weight:800;line-height:1.1}
+.rcld-tt-free{font-size:10px;color:#64748b;line-height:1.1}
+.rcld-tt-occ{font-size:9px;line-height:1.2;color:#b91c1c;font-weight:700;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rcld-tt-cell.readonly .rcld-tt-cell-btn{cursor:default}
+.rcld-tt-hint{margin:10px 14px 14px;font-size:12px;color:#64748b}
+@media (max-width: 900px){.rcld-tt-head{flex-direction:column}.rcld-tt-title{font-size:16px}}

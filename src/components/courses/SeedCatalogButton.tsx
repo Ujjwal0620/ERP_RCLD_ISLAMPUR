@@ -12,9 +12,16 @@ export default function SeedCatalogButton({ label = "Seed academic catalogue" }:
     setMessage("");
     try {
       const response = await fetch("/api/dev/seed-course-content", { method: "POST" });
-      const data = await response.json().catch(() => ({})) as { ok?: boolean; error?: string; courses?: number; subjects?: number; contents?: number };
+      const data = await response.json().catch(() => ({})) as {
+        ok?: boolean; error?: string;
+        courses?: number | { inserted: number; skipped: number };
+        subjects?: number | { inserted: number; skipped: number };
+        contents?: number | { inserted: number; skipped: number };
+      };
       if (!response.ok || !data.ok) throw new Error(data.error || "SEED_FAILED");
-      setMessage(`Seeded ${data.courses ?? 0} courses, ${data.subjects ?? 0} subjects, ${data.contents ?? 0} syllabi.`);
+      const n = (v: number | { inserted: number; skipped: number } | undefined) =>
+        typeof v === "number" ? `${v}` : v ? `${v.inserted} new, ${v.skipped} kept` : "0";
+      setMessage(`Seed complete (no overwrites): courses ${n(data.courses)}, subjects ${n(data.subjects)}, syllabi ${n(data.contents)}.`);
       router.refresh();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "SEED_FAILED");

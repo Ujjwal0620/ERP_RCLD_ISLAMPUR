@@ -31,7 +31,7 @@ const groups = [
     { href: "/dashboard/courses", label: "Courses", icon: BookOpen },
     { href: "/dashboard/course-content", label: "Course Content", icon: Library },
     { href: "/dashboard/subjects", label: "Subjects", icon: BookMarked },
-    { href: "/dashboard/attendance", label: "Attendance", icon: CalendarDays },
+    { href: "/dashboard/student-attendance", label: "Student Attendance", icon: ClipboardCheck },
     { href: "/dashboard/batches", label: "Batches & Timetable", icon: CalendarRange }
   ] },
   { label: "MARKETING", items: [
@@ -43,6 +43,7 @@ const groups = [
     { href: "/dashboard/dropouts", label: "Dropouts & Movement", icon: UserMinus },
     { href: "/dashboard/reports", label: "Reports & Analytics", icon: ChartNoAxesCombined },
     { href: "/dashboard/employees", label: "Employees", icon: UserRound },
+    { href: "/dashboard/attendance", label: "Employee Attendance", icon: CalendarDays },
     { href: "/dashboard/settings", label: "Settings", icon: Settings }
   ] }
 ];

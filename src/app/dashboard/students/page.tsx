@@ -222,6 +222,10 @@ export default async function StudentsPage({
       "isProfileComplete",
       "dataStatus",
       "dob",
+      "batch",
+      "courseCode",
+      "courseName",
+      "currentCourse",
     ]),
   ];
   const projection = Object.fromEntries(fields.map((field) => [field, 1]));

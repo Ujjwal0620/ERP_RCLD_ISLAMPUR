@@ -35,7 +35,7 @@ export default async function Page() {
       status: String(b.status || "PLANNED"),
       room: String(b.room || ""),
       notes: String(b.notes || ""),
-      schedule: Array.isArray(b.schedule) ? (b.schedule as unknown as Array<Record<string, unknown>>).map((s) => ({ day: String(s.day || ""), startTime: String(s.startTime || ""), endTime: String(s.endTime || ""), room: String(s.room || ""), note: String(s.note || ""), workArea: String(s.workArea || ""), series: String(s.series || "") })) : [],
+      schedule: Array.isArray(b.schedule) ? (b.schedule as unknown as Array<Record<string, unknown>>).map((s) => ({ day: String(s.day || ""), startTime: String(s.startTime || ""), endTime: String(s.endTime || ""), room: String(s.room || ""), note: String(s.note || ""), workArea: String(s.workArea || ""), series: String(s.series || ""), facultyId: String(s.facultyId || ""), facultyName: String(s.facultyName || "") })) : [],
       active: b.active !== false,
       students: counts.get(String(b._id)) ?? 0,
     };

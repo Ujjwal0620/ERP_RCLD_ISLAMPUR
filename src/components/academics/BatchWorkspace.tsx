@@ -12,7 +12,7 @@ import { printBatchSheet } from "@/features/batches/print/printBatchSheet";
 
 type CourseOption = { code: string; name: string };
 type FacultyOption = { id: string; name: string };
-type Slot = { day: string; startTime: string; endTime: string; room: string; note: string; workArea?: string; series?: string };
+type Slot = { day: string; startTime: string; endTime: string; room: string; note: string; workArea?: string; series?: string; facultyId?: string; facultyName?: string };
 export type BatchWorkspaceData = {
   id: string; code: string; name: string; courseCode: string; courseName: string;
   facultyId: string; facultyName: string; startDate: string; endDate: string; capacity: number;
@@ -35,8 +35,8 @@ type MovementInfo = {
   attendanceSnapshot?: { from?: { total?: number; present?: number; percentage?: number }; to?: { total?: number; present?: number; percentage?: number } } | null;
 };
 type RosterRow = {
-  index: number; id: string; name: string; stCode: string; formNo: string; mobile: string; course: string; status: string;
-  fee: { totalFee: number; paid: number; due: number; monthlyInstallment: number; monthlyDuePrevious: number; monthlyDueCurrent: number; monthlyDueTotal: number; feeStatus: string };
+  index: number; id: string; name: string; stCode: string; studentCode?: string; formNo: string; mobile: string; course: string; status: string;
+  fee: { totalFee: number; paid: number; due: number; monthlyInstallment: number; monthlyDuePrevious: number; monthlyDueCurrent: number; monthlyDueTotal: number; feeStatus: string; studentCode?: string; totalFees?: number; totalPaid?: number; totalDueFees?: number; monthlyFeesDue?: number; previousDue?: number; dueTillNow?: number };
   movementCount?: number;
   latestMovement?: MovementInfo | null;
   shiftedIntoThisBatch?: boolean;
@@ -149,6 +149,8 @@ export default function BatchWorkspace({ batch, courses, faculty }: { batch: Bat
   const [bulkTargetId, setBulkTargetId] = useState("");
   const [bulkRemark, setBulkRemark] = useState("");
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
 
   async function loadRoster(date = asOf) {
     setLoading(true);
@@ -214,7 +216,7 @@ export default function BatchWorkspace({ batch, courses, faculty }: { batch: Bat
       const res = await fetch(`/api/batches/${batch.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
       const json = await res.json().catch(() => ({})) as { ok?: boolean; error?: string };
       if (!res.ok || !json.ok) throw new Error(json.error || "SAVE_FAILED");
-      setMessage("Batch updated."); setEditing(false); await loadOccupied();
+      setMessage("Batch updated. New timetable slots are locked and released series are free again."); setEditing(false); await Promise.all([loadOccupied(), loadRoster(asOf)]); router.refresh();
     } catch (e) { setMessage(e instanceof Error ? e.message : "SAVE_FAILED"); }
     finally { setBusy(false); }
   }
@@ -229,24 +231,23 @@ export default function BatchWorkspace({ batch, courses, faculty }: { batch: Bat
   }
 
   async function deleteBatch() {
-    const series = (data.schedule || []).map((s) => s.series).filter(Boolean);
-    const detail = [
-      `Delete batch ${data.code} — ${data.name}?`,
-      "",
-      `• ${roster.length} student(s) will be detached from THIS batch only (fees, payments, attendance and movement history are kept).`,
-      `• ${data.schedule?.length || 0} timetable slot(s)${series.length ? ` (${[...new Set(series)].join(", ")})` : ""} will be released.`,
-      "• The batch itself is permanently removed.",
-      "",
-      "A backup + audit snapshot is written before anything changes.",
-    ].join("\n");
-    if (!window.confirm(detail)) return;
+    setDeleteError("");
+    setConfirmDelete(true);
+  }
+
+  async function confirmDeleteBatch() {
     setBusy(true);
-    const res = await fetch(`/api/batches/${batch.id}`, { method: "DELETE" });
-    const json = await res.json().catch(() => ({})) as { ok?: boolean; error?: string; message?: string };
-    setBusy(false);
-    if (!res.ok || !json.ok) { setMessage(json.error || "DELETE_FAILED"); return; }
-    router.push("/dashboard/batches");
-    router.refresh();
+    setDeleteError("");
+    try {
+      const res = await fetch(`/api/batches/${batch.id}`, { method: "DELETE" });
+      const json = await res.json().catch(() => ({})) as { ok?: boolean; error?: string; message?: string };
+      if (!res.ok || !json.ok) throw new Error(json.error || `DELETE_FAILED (HTTP ${res.status})`);
+      router.push("/dashboard/batches");
+      router.refresh();
+    } catch (e) {
+      setDeleteError(e instanceof Error ? e.message : "DELETE_FAILED");
+      setBusy(false);
+    }
   }
 
   async function saveCallRemark() {
@@ -316,6 +317,7 @@ export default function BatchWorkspace({ batch, courses, faculty }: { batch: Bat
       },
       students: roster.map((row) => ({
         name: row.name,
+        studentCode: row.studentCode || row.stCode || row.formNo || "",
         stCode: row.stCode,
         formNo: row.formNo,
         mobile: row.mobile,
@@ -327,7 +329,15 @@ export default function BatchWorkspace({ batch, courses, faculty }: { batch: Bat
             ? `Rejoined → ${row.latestMovement?.toBatchCode || "—"}`
             : "",
       })),
-      totals,
+      totals: roster.reduce((acc, row) => {
+        acc.totalFees += row.fee.totalFees ?? row.fee.totalFee ?? 0;
+        acc.totalPaid += row.fee.totalPaid ?? row.fee.paid ?? 0;
+        acc.totalDueFees += row.fee.totalDueFees ?? row.fee.due ?? 0;
+        acc.monthlyFeesDue += row.fee.monthlyFeesDue ?? row.fee.monthlyDueCurrent ?? 0;
+        acc.previousDue += row.fee.previousDue ?? row.fee.monthlyDuePrevious ?? 0;
+        acc.dueTillNow += row.fee.dueTillNow ?? row.fee.monthlyDueTotal ?? 0;
+        return acc;
+      }, { totalFees: 0, totalPaid: 0, totalDueFees: 0, monthlyFeesDue: 0, previousDue: 0, dueTillNow: 0 }),
     });
   }
 
@@ -372,6 +382,7 @@ export default function BatchWorkspace({ batch, courses, faculty }: { batch: Bat
     {editing && <div className="erp-card">
       <div className="erp-card-head"><div><h3>Edit batch</h3><p>Update batch master and schedule slots. Occupied slots from other active batches are locked.</p></div></div>
       <div className="student-form-grid">
+        <label>Batch code<input value={data.code} onChange={(e) => setData({ ...data, code: e.target.value.toUpperCase() })} /></label>
         <label>Batch name<input value={data.name} onChange={(e) => setData({ ...data, name: e.target.value })} /></label>
         <label>Course<select value={data.courseCode} onChange={(e) => setData({ ...data, courseCode: e.target.value })}><option value="">No course linked</option>{courses.map((c)=><option key={c.code} value={c.code}>{c.code} — {c.name}</option>)}</select></label>
         <label>Faculty<select value={data.facultyId} onChange={(e) => setData({ ...data, facultyId: e.target.value })}><option value="">Unassigned</option>{faculty.map((f)=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
@@ -387,13 +398,14 @@ export default function BatchWorkspace({ batch, courses, faculty }: { batch: Bat
         <div style={{ marginTop: 12 }}>
           <h4 style={{ margin: "0 0 8px" }}>Selected / manual slots</h4>
           {data.schedule.length ? <div className="student-table-wrap"><table className="student-table">
-            <thead><tr><th>Day</th><th>Time</th><th>End</th><th>Work area</th><th>Series</th><th>Room</th><th>Note</th><th></th></tr></thead>
+            <thead><tr><th>Day</th><th>Time</th><th>End</th><th>Work area</th><th>Series</th><th>Faculty (this day)</th><th>Room</th><th>Note</th><th></th></tr></thead>
             <tbody>{data.schedule.map((slot, i) => <tr key={i}>
               <td><select value={slot.day} onChange={(e)=>updateSlot(i,{day:e.target.value})}>{DAYS.map((d)=><option key={d} value={d}>{d}</option>)}</select></td>
               <td><input value={slot.startTime} onChange={(e)=>updateSlot(i,{startTime:e.target.value})} /></td>
               <td><input value={slot.endTime} onChange={(e)=>updateSlot(i,{endTime:e.target.value})} /></td>
               <td><input value={slot.workArea||""} onChange={(e)=>updateSlot(i,{workArea:e.target.value})} /></td>
               <td><input value={slot.series||""} onChange={(e)=>updateSlot(i,{series:e.target.value})} /></td>
+              <td><select value={slot.facultyId||""} onChange={(e)=>{ const id = e.target.value; updateSlot(i,{ facultyId: id, facultyName: faculty.find((f)=>f.id===id)?.name || "" }); }}><option value="">Batch faculty</option>{faculty.map((f)=><option key={f.id} value={f.id}>{f.name}</option>)}</select></td>
               <td><input value={slot.room} onChange={(e)=>updateSlot(i,{room:e.target.value})} /></td>
               <td><input value={slot.note} onChange={(e)=>updateSlot(i,{note:e.target.value})} /></td>
               <td><button type="button" className="table-link" onClick={()=>removeSlot(i)}>Remove</button></td>
@@ -423,7 +435,7 @@ export default function BatchWorkspace({ batch, courses, faculty }: { batch: Bat
               onChange={(e) => setSelectedIds(e.target.checked ? roster.map((row) => row.id) : [])}
             />
           </th>
-          <th>#</th><th>Student</th><th>Mobile</th><th>Course</th><th>Batch Movement</th><th>Total fee</th><th>Paid</th><th>Due</th><th>Monthly inst.</th><th>Monthly due</th><th>Status</th><th>Actions</th>
+          <th>#</th><th>Student</th><th>Mobile</th><th>Course</th><th>Batch Movement</th><th>Total Fees</th><th>Paid</th><th>Monthly Due</th><th>Previous Due</th><th>Due Till Now</th><th>Total Due</th><th>Status</th><th>Actions</th>
         </tr></thead>
         <tbody>{roster.map((r) => {
           const badge = movementBadge(r);
@@ -434,7 +446,7 @@ export default function BatchWorkspace({ batch, courses, faculty }: { batch: Bat
           <td>
             <b>{r.name}</b>
             {badge && <div style={{ marginTop: 3 }}><span className="status-pill" title={badge.title} style={{ fontSize: 11, fontWeight: 700, background: badge.tone === "shift" ? "#e0e7ff" : "#ccfbf1", color: badge.tone === "shift" ? "#3730a3" : "#115e59", border: `1px solid ${badge.tone === "shift" ? "#818cf8" : "#5eead4"}` }}>{badge.label}</span></div>}
-            <div className="muted" style={{ fontSize: 12 }}>{r.stCode || r.formNo || "—"}</div>
+            <div className="muted" style={{ fontSize: 12 }}>{r.studentCode || r.stCode || r.formNo || "—"}</div>
           </td>
           <td className="tabular-nums">{r.mobile ? <a href={`tel:${r.mobile}`} style={{ color: '#1d4ed8', textDecoration: 'none' }}>{r.mobile}</a> : "—"}</td>
           <td>{r.course || "—"}</td>
@@ -444,11 +456,12 @@ export default function BatchWorkspace({ batch, courses, faculty }: { batch: Bat
             {r.latestMovement?.occurredAt && <div className="muted" style={{ fontSize: 10 }}>{new Date(r.latestMovement.occurredAt).toLocaleDateString("en-GB")}</div>}
             {r.latestMovement && <div className="muted" style={{ fontSize: 10 }} title={route.detail}>{r.latestMovement.remark || "View details on hover"}</div>}
           </td>
-          <td className="tabular-nums">{formatINR(r.fee.totalFee)}</td>
-          <td className="tabular-nums">{formatINR(r.fee.paid)}</td>
-          <td className="tabular-nums" style={{ color: r.fee.due > 0 ? "#b91c1c" : "#166534", fontWeight: 700 }}>{formatINR(r.fee.due)}</td>
-          <td className="tabular-nums">{r.fee.monthlyInstallment ? formatINR(r.fee.monthlyInstallment) : "—"}</td>
-          <td className="tabular-nums"><div>{formatINR(r.fee.monthlyDueTotal)}</div><div className="muted" style={{ fontSize: 11 }}>Prev {formatINR(r.fee.monthlyDuePrevious)} · Cur {formatINR(r.fee.monthlyDueCurrent)}</div></td>
+          <td className="tabular-nums">{formatINR(r.fee.totalFees ?? r.fee.totalFee)}</td>
+          <td className="tabular-nums">{formatINR(r.fee.totalPaid ?? r.fee.paid)}</td>
+          <td className="tabular-nums">{formatINR(r.fee.monthlyFeesDue ?? r.fee.monthlyDueCurrent)}<div className="muted" style={{ fontSize: 11 }}>Inst. {r.fee.monthlyInstallment ? formatINR(r.fee.monthlyInstallment) : "—"}</div></td>
+          <td className="tabular-nums">{formatINR(r.fee.previousDue ?? r.fee.monthlyDuePrevious)}</td>
+          <td className="tabular-nums" style={{ fontWeight: (r.fee.dueTillNow ?? 0) > 0 ? 700 : 400, color: (r.fee.dueTillNow ?? 0) > 0 ? "#b91c1c" : undefined }}>{formatINR(r.fee.dueTillNow ?? r.fee.monthlyDueTotal)}</td>
+          <td className="tabular-nums" style={{ fontWeight: (r.fee.totalDueFees ?? r.fee.due) > 0 ? 700 : 400, color: (r.fee.totalDueFees ?? r.fee.due) > 0 ? "#b91c1c" : "#166534" }}>{formatINR(r.fee.totalDueFees ?? r.fee.due)}</td>
           <td><span className={`status-pill ${r.fee.due <= 0 ? "ok" : "warn"}`}>{r.fee.feeStatus}</span></td>
           <td>
             <div className="id-row-action">
@@ -499,6 +512,33 @@ export default function BatchWorkspace({ batch, courses, faculty }: { batch: Bat
       {!attRows.length && <p className="empty-copy">No students in this batch to mark attendance.</p>}
       <div className="form-actions"><button type="button" className="primary-action" disabled={attBusy || attRows.length === 0} onClick={() => void saveAttendance()}>{attBusy ? "Saving..." : "Save attendance"}</button></div>
     </div>
+    {confirmDelete && <div className="id-modal-backdrop" role="dialog" aria-modal="true">
+      <div className="id-modal" style={{ maxWidth: 620, width: 'min(96vw, 620px)', padding: 18 }}>
+        <div className="erp-card-head">
+          <div>
+            <h3 style={{ margin: 0 }}>Delete batch {data.code}?</h3>
+            <p style={{ margin: '4px 0 0' }}>The batch and its timetable slots are removed. No student record is deleted.</p>
+          </div>
+          <button type="button" className="id-modal-close" disabled={busy} onClick={() => { setConfirmDelete(false); setDeleteError(''); }}>×</button>
+        </div>
+        <div style={{ display: 'grid', gap: 6, margin: '12px 0', fontSize: 13 }}>
+          <div><b>Batch Code:</b> {data.code || '—'}</div>
+          <div><b>Batch Name:</b> {data.name || '—'}</div>
+          <div><b>Course:</b> {data.courseCode ? `${data.courseCode} — ${data.courseName}` : 'No course linked'}</div>
+          <div><b>Series released:</b> {[...new Set((data.schedule || []).map((slot) => String(slot.series || '').trim().toUpperCase()).filter(Boolean))].join(', ') || '—'} (immediately available)</div>
+          <div><b>Students assigned:</b> {roster.length}</div>
+        </div>
+        <p style={{ margin: '0 0 12px', padding: '10px 12px', background: '#f1f5f9', border: '1px solid #cbd5e1', borderRadius: 6, fontSize: 12.5, lineHeight: 1.5 }}>
+          Deleting this batch will <b>NOT</b> delete any student data, fees, receipts, attendance history or movement history. The {roster.length} student(s) will simply be unassigned from this batch, and all its slots will become immediately available to create again.
+        </p>
+        {deleteError && <p className="form-error">{deleteError}</p>}
+        <div className="form-actions">
+          <button type="button" className="primary-action danger-action" disabled={busy} onClick={() => void confirmDeleteBatch()}>{busy ? 'Deleting...' : 'Confirm Delete Batch'}</button>
+          <button type="button" className="secondary-action" disabled={busy} onClick={() => { setConfirmDelete(false); setDeleteError(''); }}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+
     {actionStudent && <div className="erp-card" style={{ border: '2px solid #2563eb' }}>
       <div className="erp-card-head">
         <div>

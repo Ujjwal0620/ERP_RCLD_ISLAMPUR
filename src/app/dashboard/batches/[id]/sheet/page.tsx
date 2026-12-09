@@ -4,6 +4,7 @@ import Batch from "@/models/Batch";
 import Student from "@/models/Student";
 import StudentMovementLog from "@/models/StudentMovementLog";
 import { batchMembershipFilter } from "@/lib/academics/student-batches";
+import { displayStudentCode } from "@/lib/academics/student-code";
 import { batchOptionFacultyDisplay, batchOptionSeries, batchOptionTimingSummary } from "@/lib/academics/batch-option";
 import { buildBatchRosterFees } from "@/lib/fees/batch-student-fee";
 import { formatINR } from "@/lib/format";
@@ -13,6 +14,7 @@ export const dynamic = "force-dynamic";
 type Params = { params: Promise<{ id: string }> };
 
 const BLANK_DATE = "Date: ____________________";
+const ATTENDANCE_COLUMNS = [0, 1, 2, 3, 4];
 
 export default async function Page({ params }: Params) {
   await requirePermission("courses.manage");
@@ -23,7 +25,7 @@ export default async function Page({ params }: Params) {
   if (!batch) return <div className="notice-panel"><b>Batch not found</b></div>;
 
   const students = await Student.find(batchMembershipFilter(batch))
-    .select("_id fullName studentName stCode studentNumber enrollmentNo regnNo formNo primaryPhone mobileNumber studentMobile courseCode courseName course currentCourse admissionDate dateOfAdmission totalFee fee totalFeesPaid dueAmount status")
+    .select("_id fullName studentName normalizedStCode stCode studentNumber enrollmentNo regnNo studentCode formNo primaryPhone mobileNumber studentMobile courseCode courseName course currentCourse admissionDate dateOfAdmission totalFee fee totalFeesPaid dueAmount status")
     .sort({ fullName: 1, studentName: 1 }).limit(500).lean();
 
   const rows = students as unknown as Record<string, unknown>[];
@@ -41,14 +43,16 @@ export default async function Page({ params }: Params) {
     if (!movementByStudent.has(sid)) movementByStudent.set(sid, log);
   }
 
-  const totals = rows.reduce<{ totalFee: number; paid: number; due: number; monthlyDue: number }>((acc, student) => {
+  const totals = rows.reduce<{ totalFees: number; monthlyFeesDue: number; previousDue: number; dueTillNow: number; totalDueFees: number }>((acc, student) => {
     const fee = feeMap.get(String(student._id));
-    acc.totalFee += fee?.totalFee ?? 0;
-    acc.paid += fee?.paid ?? 0;
-    acc.due += fee?.due ?? 0;
-    acc.monthlyDue += fee?.monthlyDueTotal ?? 0;
+    if (!fee) return acc;
+    acc.totalFees += fee.totalFees;
+    acc.monthlyFeesDue += fee.monthlyFeesDue;
+    acc.previousDue += fee.previousDue;
+    acc.dueTillNow += fee.dueTillNow;
+    acc.totalDueFees += fee.totalDueFees;
     return acc;
-  }, { totalFee: 0, paid: 0, due: 0, monthlyDue: 0 });
+  }, { totalFees: 0, monthlyFeesDue: 0, previousDue: 0, dueTillNow: 0, totalDueFees: 0 });
 
   const series = batchOptionSeries(batch as never);
   const courseDisplay = (() => {
@@ -61,16 +65,17 @@ export default async function Page({ params }: Params) {
 
   return <div className="erp-card" style={{ padding: 16 }}>
     <style>{`
-      @page { size: A4 landscape; margin: 10mm; }
+      @page { size: A4 landscape; margin: 8mm; }
       @media print {
         .no-print { display: none !important; }
         .erp-card { box-shadow: none !important; border: 0 !important; padding: 0 !important; }
         body { background: #fff !important; }
-        .print-sheet { font-size: 10px; }
-        .print-sheet th, .print-sheet td { padding: 4px 5px !important; border: 1px solid #1e293b !important; }
+        .print-sheet { font-size: 9px; }
+        .print-sheet th, .print-sheet td { padding: 4px 4px !important; border: 1px solid #1e293b !important; }
         .print-sheet thead { display: table-header-group; }
         .print-sheet tr { break-inside: avoid; page-break-inside: avoid; }
         .print-sheet .attendance-cell { height: 28px; }
+        .print-sheet { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
       }
     `}</style>
 
@@ -113,19 +118,20 @@ export default async function Page({ params }: Params) {
     </div>
 
     <div className="student-table-wrap">
-      <table className="student-table print-sheet" style={{ minWidth: 1100, borderCollapse: "collapse" }}>
+      <table className="student-table print-sheet" style={{ minWidth: 1120, borderCollapse: "collapse", tableLayout: "fixed" }}>
         <thead>
           <tr>
-            <th style={{ width: 28, textAlign: "center" }}>#</th>
-            <th style={{ width: 82 }}>Form / Reg No.</th>
-            <th style={{ width: 160 }}>Student Name</th>
-            <th style={{ width: 78, textAlign: "center" }}>Mobile No.</th>
-            {[0, 1, 2, 3, 4].map((index) => <th key={index} style={{ textAlign: "center", fontSize: 8.5, lineHeight: 1.4, height: 34 }}>Date: ________<div style={{ fontWeight: 400 }}>(P / A / L)</div></th>)}
-            <th style={{ textAlign: "right" }}>Total Fee</th>
-            <th style={{ textAlign: "right" }}>Paid</th>
-            <th style={{ textAlign: "right" }}>Due</th>
-            <th style={{ textAlign: "right" }}>Monthly Due</th>
-            <th style={{ width: 90 }}>Remarks</th>
+            <th style={{ width: 26, textAlign: "center" }}>#</th>
+            <th style={{ width: 96 }}>Student Code / Reg No.</th>
+            <th style={{ width: 170 }}>Student Name</th>
+            <th style={{ width: 86, textAlign: "center" }}>Mobile No.</th>
+            {ATTENDANCE_COLUMNS.map((index) => <th key={index} style={{ width: 62, textAlign: "center", fontSize: 8, lineHeight: 1.4, height: 34 }}>Date: ______<div style={{ fontWeight: 400 }}>(P / A / L)</div></th>)}
+            <th style={{ width: 78, textAlign: "right" }}>Total Fees</th>
+            <th style={{ width: 78, textAlign: "right" }}>Monthly Due</th>
+            <th style={{ width: 82, textAlign: "right" }}>Previous Due</th>
+            <th style={{ width: 86, textAlign: "right" }}>Due Till Now</th>
+            <th style={{ width: 80, textAlign: "right" }}>Total Due</th>
+            <th style={{ width: 96 }}>Remarks</th>
           </tr>
         </thead>
         <tbody>
@@ -141,27 +147,29 @@ export default async function Page({ params }: Params) {
                 : "";
             return <tr key={String(student._id)}>
               <td style={{ textAlign: "center" }}>{index + 1}</td>
-              <td>{String(student.formNo || student.stCode || student.studentNumber || student.enrollmentNo || student.regnNo || "")}</td>
+              <td style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontWeight: 700 }}>{displayStudentCode(student)}</td>
               <td>
                 <b>{name}</b>
                 {tag && <div style={{ fontSize: 8, fontWeight: 700, color: "#3730a3", marginTop: 2 }}>{tag}</div>}
               </td>
               <td style={{ textAlign: "center" }}>{String(student.primaryPhone || student.mobileNumber || student.studentMobile || "")}</td>
-              {[0, 1, 2, 3, 4].map((day) => <td key={day} className="attendance-cell" style={{ minWidth: 52, height: 28, border: "1px solid #94a3b8" }}></td>)}
-              <td style={{ textAlign: "right" }}>{formatINR(fee?.totalFee ?? 0)}</td>
-              <td style={{ textAlign: "right" }}>{formatINR(fee?.paid ?? 0)}</td>
-              <td style={{ textAlign: "right", fontWeight: 700, color: (fee?.due ?? 0) > 0 ? "#b91c1c" : undefined }}>{formatINR(fee?.due ?? 0)}</td>
-              <td style={{ textAlign: "right" }}>{(fee?.monthlyDueTotal ?? 0) > 0 ? formatINR(fee?.monthlyDueTotal ?? 0) : "—"}</td>
+              {ATTENDANCE_COLUMNS.map((day) => <td key={day} className="attendance-cell" style={{ height: 28, border: "1px solid #94a3b8" }}></td>)}
+              <td style={{ textAlign: "right" }}>{formatINR(fee?.totalFees ?? 0)}</td>
+              <td style={{ textAlign: "right" }}>{formatINR(fee?.monthlyFeesDue ?? 0)}</td>
+              <td style={{ textAlign: "right" }}>{formatINR(fee?.previousDue ?? 0)}</td>
+              <td style={{ textAlign: "right", fontWeight: (fee?.dueTillNow ?? 0) > 0 ? 700 : 400, color: (fee?.dueTillNow ?? 0) > 0 ? "#b91c1c" : undefined }}>{formatINR(fee?.dueTillNow ?? 0)}</td>
+              <td style={{ textAlign: "right", fontWeight: (fee?.totalDueFees ?? 0) > 0 ? 700 : 400, color: (fee?.totalDueFees ?? 0) > 0 ? "#b91c1c" : undefined }}>{formatINR(fee?.totalDueFees ?? 0)}</td>
               <td></td>
             </tr>;
           })}
           <tr>
-            <td colSpan={4} style={{ textAlign: "right", fontWeight: 800, background: "#f1f5f9" }}>Totals</td>
-            {[0, 1, 2, 3, 4].map((day) => <td key={day} style={{ background: "#f1f5f9" }}></td>)}
-            <td style={{ textAlign: "right", fontWeight: 800, background: "#f1f5f9" }}>{formatINR(totals.totalFee)}</td>
-            <td style={{ textAlign: "right", fontWeight: 800, background: "#f1f5f9" }}>{formatINR(totals.paid)}</td>
-            <td style={{ textAlign: "right", fontWeight: 800, background: "#f1f5f9", color: totals.due > 0 ? "#b91c1c" : undefined }}>{formatINR(totals.due)}</td>
-            <td style={{ textAlign: "right", fontWeight: 800, background: "#f1f5f9" }}>{formatINR(totals.monthlyDue)}</td>
+            <td colSpan={4} style={{ textAlign: "right", fontWeight: 800, background: "#f1f5f9" }}>Totals ({rows.length} students)</td>
+            {ATTENDANCE_COLUMNS.map((day) => <td key={day} style={{ background: "#f1f5f9" }}></td>)}
+            <td style={{ textAlign: "right", fontWeight: 800, background: "#f1f5f9" }}>{formatINR(totals.totalFees)}</td>
+            <td style={{ textAlign: "right", fontWeight: 800, background: "#f1f5f9" }}>{formatINR(totals.monthlyFeesDue)}</td>
+            <td style={{ textAlign: "right", fontWeight: 800, background: "#f1f5f9" }}>{formatINR(totals.previousDue)}</td>
+            <td style={{ textAlign: "right", fontWeight: 800, background: "#f1f5f9", color: totals.dueTillNow > 0 ? "#b91c1c" : undefined }}>{formatINR(totals.dueTillNow)}</td>
+            <td style={{ textAlign: "right", fontWeight: 800, background: "#f1f5f9", color: totals.totalDueFees > 0 ? "#b91c1c" : undefined }}>{formatINR(totals.totalDueFees)}</td>
             <td style={{ background: "#f1f5f9" }}></td>
           </tr>
         </tbody>
@@ -171,9 +179,9 @@ export default async function Page({ params }: Params) {
 
     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 18, marginTop: 14, fontSize: 9.5 }}>
       <div>Mark <b>P</b> = Present · <b>A</b> = Absent · <b>L</b> = Leave</div>
-      <div style={{ minWidth: 220, textAlign: "center" }}><div style={{ borderTop: "1px solid #334155", height: 22, marginBottom: 4 }}></div>Faculty Signature</div>
-      <div style={{ minWidth: 220, textAlign: "center" }}><div style={{ borderTop: "1px solid #334155", height: 22, marginBottom: 4 }}></div>Office / Centre Head</div>
-      <div style={{ minWidth: 220, textAlign: "center" }}><div style={{ borderTop: "1px solid #334155", height: 22, marginBottom: 4 }}></div>{BLANK_DATE}</div>
+      <div style={{ minWidth: 200, textAlign: "center" }}><div style={{ borderTop: "1px solid #334155", height: 22, marginBottom: 4 }}></div>Faculty Signature</div>
+      <div style={{ minWidth: 200, textAlign: "center" }}><div style={{ borderTop: "1px solid #334155", height: 22, marginBottom: 4 }}></div>Office / Centre Head</div>
+      <div style={{ minWidth: 200, textAlign: "center" }}><div style={{ borderTop: "1px solid #334155", height: 22, marginBottom: 4 }}></div>{BLANK_DATE}</div>
     </div>
   </div>;
 }

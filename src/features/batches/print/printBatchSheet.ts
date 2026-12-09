@@ -11,18 +11,26 @@
  */
 
 export type PrintBatchSheetFee = {
-  totalFee: number;
-  paid: number;
-  due: number;
-  monthlyInstallment: number;
-  monthlyDueTotal: number;
-  feeStatus: string;
+  totalFees?: number;
+  totalPaid?: number;
+  totalDueFees?: number;
+  monthlyInstallment?: number;
+  monthlyFeesDue?: number;
+  previousDue?: number;
+  dueTillNow?: number;
+  // Legacy aliases still accepted from older callers.
+  totalFee?: number;
+  paid?: number;
+  due?: number;
+  monthlyDueTotal?: number;
+  feeStatus?: string;
 };
 
 export type PrintBatchSheetStudent = {
   name: string;
-  stCode: string;
-  formNo: string;
+  studentCode?: string;
+  stCode?: string;
+  formNo?: string;
   mobile: string;
   course: string;
   fee: PrintBatchSheetFee;
@@ -41,10 +49,24 @@ export type PrintBatchSheetBatch = {
   room?: string;
 };
 
+export type PrintBatchSheetTotals = {
+  totalFees?: number;
+  totalPaid?: number;
+  totalDueFees?: number;
+  monthlyFeesDue?: number;
+  previousDue?: number;
+  dueTillNow?: number;
+  // Legacy aliases.
+  totalFee?: number;
+  paid?: number;
+  due?: number;
+  monthlyDue?: number;
+};
+
 export type PrintBatchSheetInput = {
   batch: PrintBatchSheetBatch;
   students: PrintBatchSheetStudent[];
-  totals: { totalFee: number; paid: number; due: number; monthlyDue: number };
+  totals: PrintBatchSheetTotals;
 };
 
 const esc = (value: unknown) =>
@@ -56,16 +78,31 @@ const esc = (value: unknown) =>
     "'": "&#39;",
   }[char] || char));
 
-function inr(value: number): string {
+function inr(value: unknown): string {
   const amount = Number(value ?? 0);
   const safe = Number.isFinite(amount) ? amount : 0;
   return `&#8377;${new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 }).format(Math.round(safe))}`;
 }
 
+const totalFeesOf = (fee: PrintBatchSheetFee) => Number(fee.totalFees ?? fee.totalFee ?? 0);
+const totalDueOf = (fee: PrintBatchSheetFee) => Number(fee.totalDueFees ?? fee.due ?? 0);
+const monthlyDueOf = (fee: PrintBatchSheetFee) => Number(fee.monthlyFeesDue ?? 0);
+const previousDueOf = (fee: PrintBatchSheetFee) => Number(fee.previousDue ?? 0);
+const dueTillNowOf = (fee: PrintBatchSheetFee) =>
+  Number(fee.dueTillNow ?? Math.min(totalDueOf(fee), previousDueOf(fee) + monthlyDueOf(fee)));
+
 const BLANK_DATE = `<span class="blank-date">Date: ____________________</span>`;
 
 export function buildBatchSheetHtml(input: PrintBatchSheetInput): string {
-  const { batch, students, totals } = input;
+  const { batch, students } = input;
+  const totals = {
+    totalFees: Number(input.totals.totalFees ?? input.totals.totalFee ?? 0),
+    totalPaid: Number(input.totals.totalPaid ?? input.totals.paid ?? 0),
+    totalDueFees: Number(input.totals.totalDueFees ?? input.totals.due ?? 0),
+    monthlyFeesDue: Number(input.totals.monthlyFeesDue ?? 0),
+    previousDue: Number(input.totals.previousDue ?? 0),
+    dueTillNow: Number(input.totals.dueTillNow ?? 0),
+  };
   const courseDisplay = (() => {
     const code = String(batch.courseCode || "").trim();
     const name = String(batch.courseName || "").trim();
@@ -76,22 +113,26 @@ export function buildBatchSheetHtml(input: PrintBatchSheetInput): string {
   const series = batch.series.length ? batch.series.join(", ") : "—";
 
   const studentRows = students.length
-    ? students.map((student, index) => `<tr>
+    ? students.map((student, index) => {
+        const code = String(student.studentCode || student.stCode || student.formNo || "").trim() || "—";
+        return `<tr>
         <td class="center">${index + 1}</td>
-        <td>${esc(student.formNo || student.stCode)}</td>
+        <td class="code">${esc(code)}</td>
         <td>
           <span class="student-name">${esc(student.name)}</span>
           ${student.movementTag ? `<span class="movement-tag">${esc(student.movementTag)}</span>` : ""}
         </td>
-        <td class="center">${esc(student.mobile)}</td>
+        <td class="center">${esc(student.mobile || "—")}</td>
         ${[0, 1, 2, 3, 4].map(() => `<td class="attendance-cell"></td>`).join("")}
-        <td class="num">${inr(student.fee.totalFee)}</td>
-        <td class="num">${inr(student.fee.paid)}</td>
-        <td class="num ${student.fee.due > 0 ? "due" : ""}">${inr(student.fee.due)}</td>
-        <td class="num">${student.fee.monthlyDueTotal > 0 ? inr(student.fee.monthlyDueTotal) : "&mdash;"}</td>
+        <td class="num">${inr(totalFeesOf(student.fee))}</td>
+        <td class="num">${inr(monthlyDueOf(student.fee))}</td>
+        <td class="num">${inr(previousDueOf(student.fee))}</td>
+        <td class="num ${dueTillNowOf(student.fee) > 0 ? "due" : ""}">${inr(dueTillNowOf(student.fee))}</td>
+        <td class="num ${totalDueOf(student.fee) > 0 ? "due" : ""}">${inr(totalDueOf(student.fee))}</td>
         <td class="remark-cell"></td>
-      </tr>`).join("\n")
-    : `<tr><td colspan="14" class="center empty">No students assigned to this batch.</td></tr>`;
+      </tr>`;
+      }).join("\n")
+    : `<tr><td colspan="15" class="center empty">No students assigned to this batch.</td></tr>`;
 
   return `<!doctype html>
 <html>
@@ -99,10 +140,10 @@ export function buildBatchSheetHtml(input: PrintBatchSheetInput): string {
 <meta charset="utf-8" />
 <title>Batch Sheet - ${esc(batch.code || batch.name)}</title>
 <style>
-  @page { size: A4 landscape; margin: 10mm; }
+  @page { size: A4 landscape; margin: 8mm; }
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; background: #ffffff; color: #0f172a; }
-  body { font-family: Arial, Helvetica, sans-serif; font-size: 10px; }
+  body { font-family: Arial, Helvetica, sans-serif; font-size: 10px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   #batch-sheet { padding: 2px; }
   .header { border: 1.4px solid #1e293b; border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; }
   .header-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
@@ -121,22 +162,23 @@ export function buildBatchSheetHtml(input: PrintBatchSheetInput): string {
   thead { display: table-header-group; }
   tr { break-inside: avoid; page-break-inside: avoid; }
   th, td { border: 1px solid #1e293b; padding: 4px 4px; vertical-align: middle; }
-  th { background: #e2e8f0; font-size: 8.5px; text-transform: uppercase; letter-spacing: .3px; text-align: left; }
-  td { height: 25px; font-size: 9.5px; }
+  th { background: #e2e8f0; font-size: 8px; text-transform: uppercase; letter-spacing: .3px; text-align: left; }
+  td { height: 25px; font-size: 9px; }
   .center { text-align: center; }
   .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .code { font-family: "Courier New", ui-monospace, monospace; font-weight: 700; font-size: 9.5px; letter-spacing: .2px; }
   .due { font-weight: 800; color: #b91c1c; }
   .student-name { font-weight: 700; }
-  .movement-tag { display: block; font-size: 8px; font-weight: 700; color: #3730a3; margin-top: 2px; }
-  .attendance-cell { height: 28px; min-width: 52px; }
-  .remark-cell { min-width: 90px; }
+  .movement-tag { display: block; font-size: 7.5px; font-weight: 700; color: #3730a3; margin-top: 2px; }
+  .attendance-cell { height: 28px; }
+  .remark-cell { min-width: 60px; }
   .empty { padding: 14px; color: #64748b; }
-  .date-col { text-align: center; font-size: 8.5px; line-height: 1.4; height: 34px; }
+  .date-col { text-align: center; font-size: 7.5px; line-height: 1.4; height: 34px; }
   .totals td { background: #f1f5f9; font-weight: 800; height: 26px; }
   .totals .label { text-align: right; }
   .footer { display: flex; justify-content: space-between; align-items: flex-end; gap: 18px; margin-top: 12px; padding: 0 2px; }
   .legend { font-size: 9px; color: #334155; }
-  .sign { min-width: 230px; text-align: center; font-size: 9.5px; }
+  .sign { min-width: 200px; text-align: center; font-size: 9.5px; }
   .sign .line { border-top: 1px solid #334155; margin-bottom: 4px; height: 22px; }
 </style>
 </head>
@@ -160,29 +202,44 @@ export function buildBatchSheetHtml(input: PrintBatchSheetInput): string {
   </div>
 
   <table>
+    <colgroup>
+      <col style="width:24px" />
+      <col style="width:74px" />
+      <col style="width:132px" />
+      <col style="width:68px" />
+      <col style="width:46px" /><col style="width:46px" /><col style="width:46px" /><col style="width:46px" /><col style="width:46px" />
+      <col style="width:58px" />
+      <col style="width:52px" />
+      <col style="width:52px" />
+      <col style="width:58px" />
+      <col style="width:56px" />
+      <col style="width:74px" />
+    </colgroup>
     <thead>
       <tr>
-        <th style="width:28px" class="center">#</th>
-        <th style="width:82px">Form / Reg No.</th>
-        <th style="width:150px">Student Name</th>
-        <th style="width:74px" class="center">Mobile No.</th>
-        ${[0, 1, 2, 3, 4].map(() => `<th class="date-col">Date: ________<br/>(P / A / L)</th>`).join("")}
-        <th style="width:64px" class="num">Total Fee</th>
-        <th style="width:58px" class="num">Paid</th>
-        <th style="width:58px" class="num">Due</th>
-        <th style="width:62px" class="num">Monthly Due</th>
-        <th style="width:84px">Remarks</th>
+        <th class="center">#</th>
+        <th>Student Code / Reg No.</th>
+        <th>Student Name</th>
+        <th class="center">Mobile No.</th>
+        ${[0, 1, 2, 3, 4].map(() => `<th class="date-col">Date: ______<br/>(P / A / L)</th>`).join("")}
+        <th class="num">Total Fees</th>
+        <th class="num">Monthly Due</th>
+        <th class="num">Previous Due</th>
+        <th class="num">Due Till Now</th>
+        <th class="num">Total Due</th>
+        <th>Remarks</th>
       </tr>
     </thead>
     <tbody>
       ${studentRows}
       <tr class="totals">
-        <td colspan="4" class="label">Totals</td>
+        <td colspan="4" class="label">Totals (${students.length} students)</td>
         ${[0, 1, 2, 3, 4].map(() => `<td class="attendance-cell"></td>`).join("")}
-        <td class="num">${inr(totals.totalFee)}</td>
-        <td class="num">${inr(totals.paid)}</td>
-        <td class="num ${totals.due > 0 ? "due" : ""}">${inr(totals.due)}</td>
-        <td class="num">${inr(totals.monthlyDue)}</td>
+        <td class="num">${inr(totals.totalFees)}</td>
+        <td class="num">${inr(totals.monthlyFeesDue)}</td>
+        <td class="num">${inr(totals.previousDue)}</td>
+        <td class="num ${totals.dueTillNow > 0 ? "due" : ""}">${inr(totals.dueTillNow)}</td>
+        <td class="num ${totals.totalDueFees > 0 ? "due" : ""}">${inr(totals.totalDueFees)}</td>
         <td></td>
       </tr>
     </tbody>

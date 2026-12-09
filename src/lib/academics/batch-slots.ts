@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import Batch from "@/models/Batch";
+import Employee from "@/models/Employee";
 import { batchCodesOf, batchNamesOf } from "@/lib/academics/student-batches";
 
 /**
@@ -19,6 +20,8 @@ export type SlotLike = {
   series?: unknown;
   room?: unknown;
   note?: unknown;
+  facultyId?: unknown;
+  facultyName?: unknown;
 };
 
 export type SlotConflict = {
@@ -29,6 +32,8 @@ export type SlotConflict = {
   series: string;
   batchCode: string;
   batchName: string;
+  facultyId?: string;
+  facultyName?: string;
 };
 
 const compact = (value: unknown) => String(value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
@@ -94,8 +99,36 @@ export async function findBatchScheduleConflicts(input: {
     wantedSlots.set(slotConflictKey(day, startTime, workArea), { day, startTime, workArea });
   }
 
-  const facultyId = String(input.facultyId ?? "").trim();
-  if (!wantedSlots.size && !facultyId) return { slotConflicts: [], facultyConflicts: [] };
+  const batchFacultyId = String(input.facultyId ?? "").trim();
+  const facultyIds = new Set<string>();
+  if (batchFacultyId) facultyIds.add(batchFacultyId);
+
+  // facultyId -> (day+start key) -> slot info. A conflict exists when another
+  // live batch teaches the same faculty at the same day/start, either at batch
+  // level or on that specific day (per-slot faculty).
+  const facultyWanted = new Map<string, Map<string, { day: string; startTime: string; workArea: string }>>();
+  const addFacultyWant = (facultyId: string, day: string, startTime: string, workArea: string) => {
+    const minutes = slotStartMinutes(startTime);
+    const key = `${compact(day)}__${minutes === null ? compact(startTime) : minutes}`;
+    const slots = facultyWanted.get(facultyId) ?? new Map();
+    slots.set(key, { day, startTime, workArea });
+    facultyWanted.set(facultyId, slots);
+  };
+
+  for (const slot of input.schedule) {
+    const day = String(slot.day ?? "").trim();
+    const startTime = String(slot.startTime ?? "").trim();
+    if (!day || !startTime) continue;
+    const workArea = String(slot.workArea ?? "").trim();
+    if (batchFacultyId) addFacultyWant(batchFacultyId, day, startTime, workArea);
+    const slotFacultyId = String(slot.facultyId ?? "").trim();
+    if (slotFacultyId) {
+      facultyIds.add(slotFacultyId);
+      addFacultyWant(slotFacultyId, day, startTime, workArea);
+    }
+  }
+
+  if (!wantedSlots.size && !facultyIds.size) return { slotConflicts: [], facultyConflicts: [] };
 
   const filter: Record<string, unknown> = { ...LIVE_BATCH_FILTER };
   if (input.excludeId && mongoose.isValidObjectId(input.excludeId)) filter._id = { $ne: input.excludeId };
@@ -103,21 +136,6 @@ export async function findBatchScheduleConflicts(input: {
   const batches = await Batch.find(filter)
     .select("code batchCode name facultyId facultyName status active schedule")
     .lean();
-
-  const facultyWanted = new Map<string, { day: string; startTime: string; workArea: string }>();
-  if (facultyId) {
-    for (const slot of input.schedule) {
-      const day = String(slot.day ?? "").trim();
-      const startTime = String(slot.startTime ?? "").trim();
-      if (!day || !startTime) continue;
-      const minutes = slotStartMinutes(startTime);
-      facultyWanted.set(`${compact(day)}__${minutes === null ? compact(startTime) : minutes}`, {
-        day,
-        startTime,
-        workArea: String(slot.workArea ?? "").trim(),
-      });
-    }
-  }
 
   const slotConflicts: SlotConflict[] = [];
   const facultyConflicts: SlotConflict[] = [];
@@ -130,7 +148,7 @@ export async function findBatchScheduleConflicts(input: {
     const batchCode = String(batch.code || batch.batchCode || codes[0] || "");
     const batchName = String(batch.name || names[0] || "");
     const schedule = Array.isArray(batch.schedule) ? batch.schedule : [];
-    const sameFaculty = Boolean(facultyId) && String(batch.facultyId ?? "") === facultyId;
+    const batchFaculty = String(batch.facultyId ?? "").trim();
 
     for (const slot of schedule as SlotLike[]) {
       const day = String(slot.day ?? "").trim();
@@ -155,24 +173,30 @@ export async function findBatchScheduleConflicts(input: {
         }
       }
 
-      if (sameFaculty) {
-        const minutes = slotStartMinutes(startTime);
-        const facultyKey = `${compact(day)}__${minutes === null ? compact(startTime) : minutes}`;
-        if (facultyWanted.has(facultyKey)) {
-          const dedupe = `${facultyKey}__${batchCode}`;
-          if (!seenFaculty.has(dedupe)) {
-            seenFaculty.add(dedupe);
-            facultyConflicts.push({
-              day,
-              time: startTime,
-              startTime,
-              workArea,
-              series: String(slot.series ?? ""),
-              batchCode,
-              batchName,
-            });
-          }
-        }
+      if (!facultyIds.size) continue;
+      const minutes = slotStartMinutes(startTime);
+      const facultyKey = `${compact(day)}__${minutes === null ? compact(startTime) : minutes}`;
+      const slotFaculty = String(slot.facultyId ?? "").trim();
+      const owners = [batchFaculty, slotFaculty].filter(Boolean);
+      for (const ownerId of new Set(owners)) {
+        if (!facultyIds.has(ownerId)) continue;
+        if (!facultyWanted.get(ownerId)?.has(facultyKey)) continue;
+        const dedupe = `${facultyKey}__${ownerId}__${batchCode}`;
+        if (seenFaculty.has(dedupe)) continue;
+        seenFaculty.add(dedupe);
+        facultyConflicts.push({
+          day,
+          time: startTime,
+          startTime,
+          workArea,
+          series: String(slot.series ?? ""),
+          batchCode,
+          batchName,
+          facultyId: ownerId,
+          facultyName: ownerId === batchFaculty
+            ? String(batch.facultyName ?? "")
+            : String(slot.facultyName ?? batch.facultyName ?? ""),
+        });
       }
     }
   }
@@ -189,6 +213,34 @@ export function seriesCodesOf(schedule: SlotLike[]): string[] {
         .filter(Boolean)
     ),
   ];
+}
+
+/**
+ * Resolve the display name of every per-day slot faculty from the Employee
+ * master, so the stored schedule can never carry a stale/blank name. Unknown
+ * or invalid ids are cleared (the slot then falls back to batch faculty).
+ */
+export async function resolveSlotFacultyNames<T extends SlotLike>(slots: T[]): Promise<T[]> {
+  const ids = [...new Set(slots.map((slot) => String(slot.facultyId ?? "").trim()).filter((id) => mongoose.isValidObjectId(id)))];
+  if (!ids.length) {
+    return slots.map((slot) => ({ ...slot, facultyId: "", facultyName: "" }));
+  }
+
+  const employees = await Employee.find({ _id: { $in: ids } })
+    .select("_id fullName")
+    .lean();
+  const nameById = new Map<string, string>();
+  for (const employee of employees as Array<{ _id: unknown; fullName?: string }>) {
+    nameById.set(String(employee._id), String(employee.fullName || ""));
+  }
+
+  return slots.map((slot) => {
+    const id = String(slot.facultyId ?? "").trim();
+    const name = nameById.get(id);
+    return name === undefined
+      ? { ...slot, facultyId: "", facultyName: "" }
+      : { ...slot, facultyId: id, facultyName: name };
+  });
 }
 
 /** Unique normalised slot keys used by a schedule (legacy compatibility field). */

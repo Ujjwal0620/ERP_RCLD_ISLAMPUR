@@ -9,6 +9,10 @@ const slotSchema = new Schema(
     note: { type: String, default: "", trim: true },
     workArea: { type: String, default: "", trim: true }, // T1/T2/L1/L2/L3/L4 (optional, additive)
     series: { type: String, default: "", trim: true },   // A/B/C/S code (optional, additive)
+    // Day-wise faculty (optional, additive). Empty means the batch-level
+    // faculty teaches this slot.
+    facultyId: { type: String, default: "", trim: true },
+    facultyName: { type: String, default: "", trim: true }
   },
   { _id: false }
 );

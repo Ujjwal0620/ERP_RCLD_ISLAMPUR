@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
 import { requirePermission } from "@/lib/auth";
 import { LIVE_BATCH_FILTER, slotConflictKey, timetableCellKey } from "@/lib/academics/batch-slots";
+import { pruneOrphanedSlotLocks } from "@/lib/academics/batch-locks";
 import { generateWeeklyGrid, SLOT_COLUMNS } from "@/lib/timetable";
 import Batch from "@/models/Batch";
 
@@ -29,6 +30,10 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const excludeId = (url.searchParams.get("excludeId") || "").trim();
     await connectToDatabase();
+
+    // A deleted batch must never leave a stale reservation behind that makes a
+    // freed series look busy. Cheap no-op when the legacy collection is empty.
+    await pruneOrphanedSlotLocks().catch(() => 0);
 
     const batches = await Batch.find({ ...LIVE_BATCH_FILTER })
       .select("code batchCode name status schedule")

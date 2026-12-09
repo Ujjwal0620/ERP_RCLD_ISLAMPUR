@@ -7,10 +7,18 @@ import { resolveCourseFee } from "@/lib/student-import/course-fee-rules";
 type AnyObj = Record<string, unknown>;
 
 export type BatchRosterFee = {
+  // Canonical names used by the printed batch sheet / fee register.
+  totalFees: number;
+  totalPaid: number;
+  totalDueFees: number;
+  monthlyInstallment: number;
+  monthlyFeesDue: number;
+  previousDue: number;
+  dueTillNow: number;
+  // Original names kept so existing roster/workspace callers keep working.
   totalFee: number;
   paid: number;
   due: number;
-  monthlyInstallment: number;
   monthlyDuePrevious: number;
   monthlyDueCurrent: number;
   monthlyDueTotal: number;
@@ -112,11 +120,20 @@ export async function buildBatchRosterFees(students: AnyObj[], asOfDate: Date): 
       monthlyDuePrevious = 0;
     }
 
+    // Cumulative due up to today can never exceed the whole-course balance.
+    const dueTillNow = Math.max(0, Math.min(summary.due, monthlyDuePrevious + monthlyDueCurrent));
+
     out.set(id, {
+      totalFees: summary.courseFeeTotal,
+      totalPaid: summary.coursePaid,
+      totalDueFees: summary.due,
+      monthlyInstallment,
+      monthlyFeesDue: monthlyDueCurrent,
+      previousDue: monthlyDuePrevious,
+      dueTillNow,
       totalFee: summary.courseFeeTotal,
       paid: summary.coursePaid,
       due: summary.due,
-      monthlyInstallment,
       monthlyDuePrevious,
       monthlyDueCurrent,
       monthlyDueTotal,

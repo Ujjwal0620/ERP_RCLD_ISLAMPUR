@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import WeeklyTimetableGrid, {
   selectionKey,
 } from "@/components/academics/WeeklyTimetableGrid";
@@ -17,6 +18,8 @@ type Slot = {
   note: string;
   workArea?: string;
   series?: string;
+  facultyId?: string;
+  facultyName?: string;
 };
 export type BatchRow = {
   id: string;
@@ -81,6 +84,8 @@ const emptySlot = (): Slot => ({
   note: "",
   workArea: "",
   series: "",
+  facultyId: "",
+  facultyName: "",
 });
 
 export default function BatchManager({
@@ -92,6 +97,7 @@ export default function BatchManager({
   courses: CourseOption[];
   faculty: FacultyOption[];
 }) {
+  const router = useRouter();
   const [batches, setBatches] = useState<BatchRow[]>(initialBatches);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -102,6 +108,8 @@ export default function BatchManager({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [detail, setDetail] = useState<BatchRow | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<BatchRow | null>(null);
+  const [deleteError, setDeleteError] = useState("");
   const [occupied, setOccupied] = useState<
     Record<string, { batchCode: string; batchName: string; status?: string }>
   >({});
@@ -256,12 +264,14 @@ export default function BatchManager({
         throw new Error(msg + detail);
       }
       setOpen(false);
+      setEditing(null);
       setMessage(
         editing
-          ? "Batch updated."
+          ? "Batch updated. New timetable slots are locked and released series are free again."
           : `Batch created as ${String((data as { code?: string }).code || "auto code")}.`,
       );
-      await refresh();
+      await Promise.all([refresh(), loadOccupied(null)]);
+      router.refresh();
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "BATCH_SAVE_FAILED");
     } finally {
@@ -269,34 +279,39 @@ export default function BatchManager({
     }
   }
 
-  async function removeBatch(b: BatchRow) {
-    const series = (b.schedule || []).map((s) => s.series).filter(Boolean);
-    const detail = [
-      `Delete batch ${b.code} — ${b.name}?`,
-      "",
-      `• ${b.students} student(s) will be detached from THIS batch only (fees, payments, attendance and movement history are kept).`,
-      `• ${b.schedule?.length || 0} timetable slot(s)${series.length ? ` (${[...new Set(series)].join(", ")})` : ""} will be released.`,
-      "• The batch itself is permanently removed.",
-      "",
-      "A backup + audit snapshot is written before anything changes.",
-    ].join("\n");
-    if (!window.confirm(detail)) return;
+  function removeBatch(b: BatchRow) {
+    setDeleteTarget(b);
+    setDeleteError("");
+  }
+
+  async function confirmDelete() {
+    const b = deleteTarget;
+    if (!b) return;
     setBusy(true);
-    const res = await fetch(`/api/batches/${b.id}`, { method: "DELETE" });
-    const data = (await res.json().catch(() => ({}))) as {
-      ok?: boolean;
-      error?: string;
-      message?: string;
-    };
-    setBusy(false);
-    if (!res.ok || !data.ok) {
-      setMessage(data.error || "Could not delete batch.");
-      return;
+    setDeleteError("");
+    try {
+      const res = await fetch(`/api/batches/${b.id}`, { method: "DELETE" });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        message?: string;
+      };
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || `Could not delete batch (HTTP ${res.status}).`);
+      }
+      setDeleteTarget(null);
+      setDetail((prev) => (prev?.id === b.id ? null : prev));
+      setBatches((prev) => prev.filter((row) => row.id !== b.id));
+      setMessage(
+        data.message || `${b.code} deleted. Student/fee data preserved.`,
+      );
+      await Promise.all([refresh(), loadOccupied(null)]);
+      router.refresh();
+    } catch (e) {
+      setDeleteError(e instanceof Error ? e.message : "Could not delete batch.");
+    } finally {
+      setBusy(false);
     }
-    setMessage(
-      data.message || `${b.code} deleted. Student/fee data preserved.`,
-    );
-    await refresh();
   }
 
   function updateSlot(index: number, patch: Partial<Slot>) {
@@ -689,6 +704,107 @@ export default function BatchManager({
         </div>
       )}
 
+      {deleteTarget && (
+        <div className="id-modal-backdrop" role="dialog" aria-modal="true">
+          <div
+            className="id-modal"
+            style={{ maxWidth: 620, width: "min(96vw, 620px)", padding: 18 }}
+          >
+            <div className="erp-card-head">
+              <div>
+                <h3 style={{ margin: 0 }}>
+                  Delete batch {deleteTarget.code}?
+                </h3>
+                <p style={{ margin: "4px 0 0" }}>
+                  The batch and its timetable slots are removed. No student
+                  record is deleted.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="id-modal-close"
+                disabled={busy}
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteError("");
+                }}
+              >
+                ×
+              </button>
+            </div>
+
+            <div style={{ display: "grid", gap: 6, margin: "12px 0", fontSize: 13 }}>
+              <div><b>Batch Code:</b> {deleteTarget.code || "—"}</div>
+              <div><b>Batch Name:</b> {deleteTarget.name || "—"}</div>
+              <div>
+                <b>Course:</b>{" "}
+                {deleteTarget.courseCode
+                  ? `${deleteTarget.courseCode} — ${deleteTarget.courseName}`
+                  : "No course linked"}
+              </div>
+              <div>
+                <b>Series released:</b>{" "}
+                {(() => {
+                  const series = [
+                    ...new Set(
+                      (deleteTarget.schedule || [])
+                        .map((slot) => String(slot.series || "").trim().toUpperCase())
+                        .filter(Boolean),
+                    ),
+                  ];
+                  return series.length ? `${series.join(", ")} (immediately available)` : "—";
+                })()}
+              </div>
+              <div>
+                <b>Students assigned:</b> {deleteTarget.students}
+              </div>
+            </div>
+
+            <p
+              style={{
+                margin: "0 0 12px",
+                padding: "10px 12px",
+                background: "#f1f5f9",
+                border: "1px solid #cbd5e1",
+                borderRadius: 6,
+                fontSize: 12.5,
+                lineHeight: 1.5,
+              }}
+            >
+              Deleting this batch will <b>NOT</b> delete any student data, fees,
+              receipts, attendance history or movement history. The{" "}
+              {deleteTarget.students} student(s) will simply be unassigned from
+              this batch, and all its slots will become immediately available to
+              create again.
+            </p>
+
+            {deleteError && <p className="form-error">{deleteError}</p>}
+
+            <div className="form-actions">
+              <button
+                type="button"
+                className="primary-action danger-action"
+                disabled={busy}
+                onClick={() => void confirmDelete()}
+              >
+                {busy ? "Deleting..." : "Confirm Delete Batch"}
+              </button>
+              <button
+                type="button"
+                className="secondary-action"
+                disabled={busy}
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteError("");
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {open && (
         <div className="id-modal-backdrop">
           <div
@@ -717,12 +833,17 @@ export default function BatchManager({
                   Batch code
                   <input
                     value={form.code}
-                    disabled={Boolean(editing)}
                     onChange={(e) =>
                       setForm({ ...form, code: e.target.value.toUpperCase() })
                     }
                     placeholder="Auto if blank (e.g. DCA-APR-26-A)"
                   />
+                  {editing && (
+                    <span className="muted" style={{ fontSize: 11 }}>
+                      Renaming the code updates every assigned student badge and
+                      roster automatically.
+                    </span>
+                  )}
                 </label>
                 <label>
                   Batch name
@@ -879,6 +1000,7 @@ export default function BatchManager({
                             <th>End</th>
                             <th>Work area</th>
                             <th>Series</th>
+                            <th>Faculty (this day)</th>
                             <th>Room</th>
                             <th>Note</th>
                             <th></th>
@@ -936,6 +1058,26 @@ export default function BatchManager({
                                   }
                                   placeholder="A1/S1/C1"
                                 />
+                              </td>
+                              <td>
+                                <select
+                                  value={slot.facultyId || ""}
+                                  onChange={(e) => {
+                                    const id = e.target.value;
+                                    updateSlot(i, {
+                                      facultyId: id,
+                                      facultyName:
+                                        faculty.find((f) => f.id === id)?.name || "",
+                                    });
+                                  }}
+                                >
+                                  <option value="">Batch faculty</option>
+                                  {faculty.map((f) => (
+                                    <option key={f.id} value={f.id}>
+                                      {f.name}
+                                    </option>
+                                  ))}
+                                </select>
                               </td>
                               <td>
                                 <input

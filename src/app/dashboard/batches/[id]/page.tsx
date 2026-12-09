@@ -38,7 +38,7 @@ export default async function Page({ params }: Params) {
     status: String(batch.status || "PLANNED"),
     room: String(batch.room || ""),
     notes: String(batch.notes || ""),
-    schedule: Array.isArray(batch.schedule) ? (batch.schedule as unknown as Array<Record<string, unknown>>).map((s) => ({ day: String(s.day || ""), startTime: String(s.startTime || ""), endTime: String(s.endTime || ""), room: String(s.room || ""), note: String(s.note || ""), workArea: String(s.workArea || ""), series: String(s.series || "") })) : [],
+    schedule: Array.isArray(batch.schedule) ? (batch.schedule as unknown as Array<Record<string, unknown>>).map((s) => ({ day: String(s.day || ""), startTime: String(s.startTime || ""), endTime: String(s.endTime || ""), room: String(s.room || ""), note: String(s.note || ""), workArea: String(s.workArea || ""), series: String(s.series || ""), facultyId: String(s.facultyId || ""), facultyName: String(s.facultyName || "") })) : [],
     active: batch.active !== false,
   };
 

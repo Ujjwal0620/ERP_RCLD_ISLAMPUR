@@ -5,9 +5,17 @@ import { connectToDatabase } from "@/lib/db";
 import { requirePermission } from "@/lib/auth";
 import { duplicateKeyFields, isDuplicateKeyError } from "@/lib/academics/batch-code";
 import { pruneOrphanedSlotLocks } from "@/lib/academics/batch-locks";
-import { findBatchScheduleConflicts, seriesCodesOf, slotConflictKey, slotKeysOf } from "@/lib/academics/batch-slots";
+import {
+  findBatchScheduleConflicts,
+  resolveSlotFacultyNames,
+  seriesCodesOf,
+  slotConflictKey,
+  slotKeysOf,
+  type SlotLike,
+} from "@/lib/academics/batch-slots";
 import {
   type BatchLike,
+  batchCodeOf,
   batchCodesOf,
   batchMembershipFilter,
   countBatchStudents,
@@ -31,9 +39,13 @@ const slotSchema = z.object({
   note: z.string().trim().max(300).optional().default(""),
   workArea: z.string().trim().max(20).optional().default(""),
   series: z.string().trim().max(20).optional().default(""),
+  // Day-wise faculty (optional): empty means the batch-level faculty.
+  facultyId: z.string().trim().max(40).optional().default(""),
+  facultyName: z.string().trim().max(160).optional().default(""),
 });
 
 const updateSchema = z.object({
+  code: z.string().trim().max(40).optional(),
   name: z.string().trim().min(2).max(180).optional(),
   courseCode: z.string().trim().max(40).optional(),
   facultyId: z.string().trim().optional(),
@@ -124,6 +136,26 @@ export async function PATCH(request: Request, { params }: Params) {
     const batch = await Batch.findById(id);
     if (!batch) return NextResponse.json({ error: "Batch not found." }, { status: 404 });
     const data = parsed.data;
+    // Captured before any mutation: the old code and membership still identify
+    // the students whose display code must follow a rename.
+    const previousCode = batchCodeOf(batch as unknown as BatchLike);
+    const membership = batchMembershipFilter(batch as unknown as BatchLike);
+
+    // A batch can never be shrunk below the students already sitting in it.
+    if (data.capacity !== undefined && data.capacity > 0) {
+      const assigned = await countBatchStudents(batch).catch(() => 0);
+      if (data.capacity < assigned) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: `Capacity ${data.capacity} is lower than the ${assigned} student(s) already assigned. Shift students out first or raise the capacity.`,
+            code: "CAPACITY_BELOW_ASSIGNED",
+            assigned,
+          },
+          { status: 409 }
+        );
+      }
+    }
 
     if (data.name !== undefined) batch.name = data.name;
     if (data.capacity !== undefined) batch.capacity = data.capacity;
@@ -135,14 +167,18 @@ export async function PATCH(request: Request, { params }: Params) {
     if (data.room !== undefined) batch.room = data.room;
     if (data.notes !== undefined) batch.notes = data.notes;
 
+    const nextFacultyId = data.facultyId !== undefined
+      ? (data.facultyId.trim() || "")
+      : (batch.facultyId ? String(batch.facultyId) : "");
+
     if (data.schedule !== undefined) {
-      const normalizedSlots = data.schedule.map((slot) => ({
+      const normalizedSlots = await resolveSlotFacultyNames(data.schedule.map((slot) => ({
         ...slot,
         room: slot.room || "",
         note: slot.note || "",
         workArea: slot.workArea || "",
         series: (slot.series || "").toUpperCase(),
-      }));
+      })));
       const internalKeys = normalizedSlots
         .filter((slot) => slot.day && slot.startTime && slot.workArea)
         .map((slot) => slotConflictKey(slot.day, slot.startTime, slot.workArea));
@@ -152,9 +188,8 @@ export async function PATCH(request: Request, { params }: Params) {
 
       await pruneOrphanedSlotLocks();
 
-      const nextFacultyId = data.facultyId !== undefined
-        ? (data.facultyId.trim() || "")
-        : (batch.facultyId ? String(batch.facultyId) : "");
+      // The batch's own slots/faculty are excluded, so re-saving an unchanged
+      // edit can never report a conflict against itself.
       const { slotConflicts, facultyConflicts } = await findBatchScheduleConflicts({
         schedule: normalizedSlots,
         excludeId: String(batch._id),
@@ -178,7 +213,7 @@ export async function PATCH(request: Request, { params }: Params) {
         return NextResponse.json(
           {
             ok: false,
-            error: `Faculty is already scheduled at ${first.day} ${first.startTime} with batch ${first.batchCode}.`,
+            error: `Faculty${first.facultyName ? ` ${first.facultyName}` : ""} is already scheduled at ${first.day} ${first.startTime} with batch ${first.batchCode}.`,
             code: "FACULTY_BUSY",
             conflicts: facultyConflicts.map((conflict) => ({ type: "faculty", ...conflict })),
           },
@@ -189,6 +224,26 @@ export async function PATCH(request: Request, { params }: Params) {
       batch.schedule = normalizedSlots as never;
       batch.series = seriesCodesOf(normalizedSlots) as never;
       batch.slotKeys = slotKeysOf(normalizedSlots) as never;
+    } else if (data.facultyId !== undefined && nextFacultyId) {
+      // Faculty changed without touching the timetable: the existing slots must
+      // still be free for the new teacher.
+      const { facultyConflicts } = await findBatchScheduleConflicts({
+        schedule: (Array.isArray(batch.schedule) ? batch.schedule : []) as SlotLike[],
+        excludeId: String(batch._id),
+        facultyId: nextFacultyId,
+      });
+      if (facultyConflicts.length) {
+        const first = facultyConflicts[0];
+        return NextResponse.json(
+          {
+            ok: false,
+            error: `Faculty${first.facultyName ? ` ${first.facultyName}` : ""} is already scheduled at ${first.day} ${first.startTime} with batch ${first.batchCode}.`,
+            code: "FACULTY_BUSY",
+            conflicts: facultyConflicts.map((conflict) => ({ type: "faculty", ...conflict })),
+          },
+          { status: 409 }
+        );
+      }
     }
     if (data.active !== undefined) batch.active = data.active;
 
@@ -231,13 +286,62 @@ export async function PATCH(request: Request, { params }: Params) {
     if (data.startDate !== undefined) batch.startDate = startDate as never;
     if (data.endDate !== undefined) batch.endDate = endDate as never;
 
+    // Batch code rename (checked against every other batch, never itself).
+    let renamedTo = previousCode;
+    if (data.code !== undefined) {
+      const nextCode = data.code.trim().toUpperCase();
+      if (!nextCode) {
+        return NextResponse.json({ ok: false, error: "Batch code cannot be empty.", code: "INVALID_INPUT" }, { status: 400 });
+      }
+      if (nextCode !== previousCode) {
+        const owner = await Batch.findOne({
+          $or: [{ code: nextCode }, { batchCode: nextCode }],
+          _id: { $ne: batch._id },
+        }).select("_id code name").lean();
+        if (owner) {
+          return NextResponse.json(
+            {
+              ok: false,
+              error: `Batch code ${nextCode} already belongs to ${owner.code || owner.batchCode || ""} — ${owner.name || ""}. Choose another code.`,
+              code: "BATCH_CODE_TAKEN",
+              conflicts: [{ type: "batchCode", batchCode: String(owner.code || ""), batchName: String(owner.name || "") }],
+            },
+            { status: 409 }
+          );
+        }
+        batch.code = nextCode;
+        batch.batchCode = nextCode;
+        renamedTo = nextCode;
+      }
+    }
+
     // Keep the legacy identifiers populated so old unique indexes stay valid.
     if (!String(batch.batchCode || "").trim()) batch.batchCode = String(batch.code || "").toUpperCase();
     if (!String(batch.branchId || "").trim()) batch.branchId = "ISLAMPUR";
 
     batch.updatedBy = actor.id as never;
     await batch.save();
-    return NextResponse.json({ ok: true });
+
+    // Rosters and student badges read `batchCode` from the student document, so
+    // a rename must propagate or the two would disagree.
+    if (renamedTo !== previousCode) {
+      await Student.updateMany(membership, { $set: { batchCode: renamedTo } }).catch(() => null);
+      if (previousCode) {
+        await Student.updateMany(membership, { $pull: { batchCodes: previousCode } }).catch(() => null);
+      }
+      await Student.updateMany(membership, { $addToSet: { batchCodes: renamedTo } }).catch(() => null);
+    }
+
+    // Legacy reservation rows are never the source of truth (the timetable reads
+    // `Batch`), but clearing this batch's rows keeps older screens consistent.
+    if (data.schedule !== undefined || data.status !== undefined) {
+      const codes = batchCodesOf({ ...(batch.toObject() as unknown as BatchLike), code: previousCode, batchCode: previousCode });
+      await Batch.db.collection("batchslotlocks").deleteMany({
+        $or: [{ batchId: batch._id }, ...(codes.length ? [{ batchCode: { $in: codes } }] : [])],
+      }).catch(() => null);
+    }
+
+    return NextResponse.json({ ok: true, id: String(batch._id), code: String(batch.code || ""), renamedFrom: renamedTo !== previousCode ? previousCode : "" });
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
     if (message === "UNAUTHENTICATED") return NextResponse.json({ error: "Authentication required." }, { status: 401 });
@@ -295,7 +399,11 @@ export async function DELETE(_request: Request, { params }: Params) {
       deletedBy: actor.id,
     };
 
-    // 2. Backup first (fail-closed): a JSON file plus an additive audit log.
+    // 2. Best-effort backup, then an additive audit log. A read-only or
+    //    serverless filesystem must never block a batch delete: only the batch
+    //    link is removed and no student/fee document is ever destroyed, so the
+    //    delete proceeds and the warning is reported back to the UI.
+    let backupWarning = "";
     await writeDeletionBackup({
       area: "batch-delete",
       requestedBy: actor.id,
@@ -305,6 +413,10 @@ export async function DELETE(_request: Request, { params }: Params) {
         students: students as Array<Record<string, unknown>>,
         enrollments: enrollments as Array<Record<string, unknown>>,
       },
+    }).catch((error) => {
+      backupWarning = error instanceof Error ? error.message : "Backup file could not be written.";
+      console.error("[batches/delete] backup skipped", backupWarning);
+      return null;
     });
 
     await AuditLog.create({
@@ -348,12 +460,14 @@ export async function DELETE(_request: Request, { params }: Params) {
     return NextResponse.json({
       ok: true,
       deleted: true,
+      deletedBatchId: String(batchDocument._id),
       batchCode: snapshot.batchCode,
       releasedSeries: snapshot.series,
       detachedStudents: removal.removed,
       affectedStudentCount: students.length,
       prunedLocks,
-      message: `Batch ${snapshot.batchCode} deleted. ${removal.removed} student(s) detached; their fees, payments, attendance and movement history are untouched.`,
+      backupWarning,
+      message: `Batch ${snapshot.batchCode} deleted. ${removal.removed} student(s) detached; their fees, payments, attendance and movement history are untouched. All timetable slots are available again.`,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "";

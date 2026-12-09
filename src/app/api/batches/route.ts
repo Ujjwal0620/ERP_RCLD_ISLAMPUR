@@ -5,7 +5,7 @@ import { connectToDatabase } from "@/lib/db";
 import { requirePermission } from "@/lib/auth";
 import { duplicateKeyFields, isDuplicateKeyError, nextBatchCode } from "@/lib/academics/batch-code";
 import { pruneOrphanedSlotLocks } from "@/lib/academics/batch-locks";
-import { findBatchScheduleConflicts, seriesCodesOf, slotConflictKey, slotKeysOf } from "@/lib/academics/batch-slots";
+import { findBatchScheduleConflicts, resolveSlotFacultyNames, seriesCodesOf, slotConflictKey, slotKeysOf } from "@/lib/academics/batch-slots";
 import { countBatchStudentsForMany } from "@/lib/academics/student-batches";
 import {
   batchOptionFacultyDisplay,
@@ -27,6 +27,9 @@ const slotSchema = z.object({
   note: z.string().trim().max(300).optional().default(""),
   workArea: z.string().trim().max(20).optional().default(""),
   series: z.string().trim().max(20).optional().default(""),
+  // Day-wise faculty (optional): empty means the batch-level faculty.
+  facultyId: z.string().trim().max(40).optional().default(""),
+  facultyName: z.string().trim().max(160).optional().default(""),
 });
 
 const createSchema = z.object({
@@ -202,7 +205,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "End date cannot be before start date.", code: "INVALID_DATES" }, { status: 400 });
     }
 
-    const normalizedSlots = normalizeSchedule(data.schedule);
+    const normalizedSlots = await resolveSlotFacultyNames(normalizeSchedule(data.schedule));
     const internalKeys = normalizedSlots
       .filter((slot) => slot.day && slot.startTime && slot.workArea)
       .map((slot) => slotConflictKey(slot.day, slot.startTime, slot.workArea));

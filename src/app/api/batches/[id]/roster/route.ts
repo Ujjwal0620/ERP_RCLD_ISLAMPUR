@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
 import { requirePermission } from "@/lib/auth";
 import { batchMembershipFilter } from "@/lib/academics/student-batches";
+import { resolveStudentCode } from "@/lib/academics/student-code";
 import Batch from "@/models/Batch";
 import Student from "@/models/Student";
 import StudentMovementLog from "@/models/StudentMovementLog";
@@ -32,7 +33,7 @@ export async function GET(request: Request, { params }: Params) {
     // Exact single-batch membership only. Enrollment snapshots are historical
     // and must not re-add a student who has since been shifted to another batch.
     const students = await Student.find(batchMembershipFilter(batch))
-      .select("_id fullName studentName stCode studentNumber enrollmentNo regnNo studentCode registrationNoHo formNo courseCode courseName course currentCourse primaryPhone mobileNumber studentMobile admissionDate dateOfAdmission totalFee fee totalFeesPaid dueAmount status batch")
+      .select("_id fullName studentName normalizedStCode stCode studentNumber enrollmentNo regnNo studentCode registrationNoHo formNo courseCode courseName course currentCourse primaryPhone mobileNumber studentMobile admissionDate dateOfAdmission totalFee fee totalFeesPaid dueAmount status batch")
       .sort({ fullName: 1, studentName: 1 }).limit(500).lean();
 
     const studentIds = (students as unknown as Record<string, unknown>[]).map((s) => s._id);
@@ -57,8 +58,14 @@ export async function GET(request: Request, { params }: Params) {
 
     const rows = (students as unknown as Record<string, unknown>[]).map((s, index) => {
       const sid = String(s._id);
-      const fee = feeMap.get(sid) || { totalFee: 0, paid: 0, due: 0, monthlyInstallment: 0, monthlyDuePrevious: 0, monthlyDueCurrent: 0, monthlyDueTotal: 0, feeStatus: "Not Paid" };
-      const stCode = String(s.stCode || s.studentNumber || s.enrollmentNo || s.regnNo || "");
+      const fee = feeMap.get(sid) || {
+        totalFees: 0, totalPaid: 0, totalDueFees: 0, monthlyInstallment: 0,
+        monthlyFeesDue: 0, previousDue: 0, dueTillNow: 0,
+        totalFee: 0, paid: 0, due: 0, monthlyDuePrevious: 0, monthlyDueCurrent: 0, monthlyDueTotal: 0,
+        feeStatus: "Not Paid",
+      };
+      // Fixed priority so the sheet always matches the institute's fee register.
+      const stCode = resolveStudentCode(s as never);
       const movement = movementByStudent.get(sid);
       const latest = movement?.latest ?? null;
       const toBatch = latest && typeof latest.toBatch === "object" && latest.toBatch
@@ -76,7 +83,10 @@ export async function GET(request: Request, { params }: Params) {
         index: index + 1,
         id: sid,
         name: String(s.fullName || s.studentName || ""),
+        studentCode: stCode || "—",
         stCode,
+        regnNo: String(s.regnNo || ""),
+        enrollmentNo: String(s.enrollmentNo || ""),
         formNo: String(s.formNo || ""),
         mobile: String(s.primaryPhone || s.mobileNumber || s.studentMobile || ""),
         course: String(s.courseCode || s.courseName || s.course || s.currentCourse || ""),
@@ -112,8 +122,17 @@ export async function GET(request: Request, { params }: Params) {
       acc.paid += r.fee.paid;
       acc.due += r.fee.due;
       acc.monthlyDue += r.fee.monthlyDueTotal;
+      acc.totalFees += r.fee.totalFees;
+      acc.totalPaid += r.fee.totalPaid;
+      acc.totalDueFees += r.fee.totalDueFees;
+      acc.monthlyFeesDue += r.fee.monthlyFeesDue;
+      acc.previousDue += r.fee.previousDue;
+      acc.dueTillNow += r.fee.dueTillNow;
       return acc;
-    }, { totalFee: 0, paid: 0, due: 0, monthlyDue: 0 });
+    }, {
+      totalFee: 0, paid: 0, due: 0, monthlyDue: 0,
+      totalFees: 0, totalPaid: 0, totalDueFees: 0, monthlyFeesDue: 0, previousDue: 0, dueTillNow: 0,
+    });
 
     return NextResponse.json({
       batch: {
@@ -122,6 +141,7 @@ export async function GET(request: Request, { params }: Params) {
         name: batch.name,
         courseCode: batch.courseCode || "",
         courseName: batch.courseName || "",
+        room: String(batch.room || ""),
         capacity: Number(batch.capacity || 0),
         status: batch.status,
         facultyName: String(batch.facultyName || ""),

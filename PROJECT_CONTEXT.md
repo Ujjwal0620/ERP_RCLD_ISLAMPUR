@@ -94,10 +94,10 @@ The exact route, page, model, component, library, script and environment-variabl
 > **Auto-generated inventory — do not edit this block by hand.**
 > Run `npm run context:update` after adding or removing routes, models, pages, components, scripts, or environment variables. `npm run context:check` fails when this block is stale.
 
-- **Source commit:** `806f1bc` (branch `main`)
-- **Generated at:** `2026-12-09T07:41:33.624Z`
+- **Source commit:** `6f99be0` (branch `main`)
+- **Generated at:** `2026-12-09T11:03:23.148Z`
 - **Package:** `rcld-islampur-erp@0.2.0` · Node `>=20.9.0`
-- **Source size:** 280 files / 41,080 lines under `src/`; 18 docs; 5 scripts.
+- **Source size:** 281 files / 41,581 lines under `src/`; 18 docs; 5 scripts.
 
 ### Stack (from package.json)
 
@@ -307,7 +307,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | Subject | Mongoose default | `src/models/Subject.ts` |
 | User | Mongoose default | `src/models/User.ts` |
 
-### Server Libraries & Feature Modules (48)
+### Server Libraries & Feature Modules (49)
 
 - `src/features/batches/print/printBatchSheet.ts`
 - `src/features/students/print/printStudentForm.ts`
@@ -318,6 +318,7 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/lib/academics/batch-option.ts`
 - `src/lib/academics/batch-slots.ts`
 - `src/lib/academics/student-batches.ts`
+- `src/lib/academics/student-code.ts`
 - `src/lib/auth.ts`
 - `src/lib/course-options.ts`
 - `src/lib/data-safety.ts`

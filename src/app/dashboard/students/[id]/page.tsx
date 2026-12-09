@@ -22,6 +22,7 @@ import StudentProfileHero from "@/components/students/profile/StudentProfileHero
 import StudentPersonalDetails from "@/components/students/profile/StudentPersonalDetails";
 import StudentContactHistory from "@/components/students/profile/StudentContactHistory";
 import StudentMovementHistory from "@/components/students/profile/StudentMovementHistory";
+import StudentTransitionPanel from "@/components/students/profile/StudentTransitionPanel";
 import FeeLedgerClient, {
   type LedgerRow,
 } from "@/components/students/FeeLedgerClient";
@@ -682,10 +683,19 @@ export default async function StudentProfilePage({
       )}
 
       {tab === "overview" && (
-        <div className="student-form-grid">
-          <StudentContactHistory studentId={studentId} />
-          <StudentMovementHistory studentId={studentId} />
-        </div>
+        <>
+          <StudentTransitionPanel
+            studentId={studentId}
+            studentName={String(raw.cleanName || student.fullName || "Student")}
+            status={String(raw.status || "")}
+            currentBatchId={String(raw.batchId || (Array.isArray(raw.batchIds) ? raw.batchIds[0] : "") || "")}
+            currentBatchCode={String(raw.batchCode || "")}
+          />
+          <div className="student-form-grid">
+            <StudentContactHistory studentId={studentId} />
+            <StudentMovementHistory studentId={studentId} />
+          </div>
+        </>
       )}
 
       {tab === "fees" && (

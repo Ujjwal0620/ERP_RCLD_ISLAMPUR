@@ -94,10 +94,10 @@ The exact route, page, model, component, library, script and environment-variabl
 > **Auto-generated inventory — do not edit this block by hand.**
 > Run `npm run context:update` after adding or removing routes, models, pages, components, scripts, or environment variables. `npm run context:check` fails when this block is stale.
 
-- **Source commit:** `2bc7ea7` (branch `main`)
-- **Generated at:** `2026-12-09T05:17:22.592Z`
+- **Source commit:** `806f1bc` (branch `main`)
+- **Generated at:** `2026-12-09T07:41:33.624Z`
 - **Package:** `rcld-islampur-erp@0.2.0` · Node `>=20.9.0`
-- **Source size:** 275 files / 38,747 lines under `src/`; 18 docs; 5 scripts.
+- **Source size:** 280 files / 41,080 lines under `src/`; 18 docs; 5 scripts.
 
 ### Stack (from package.json)
 
@@ -133,7 +133,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | tsx | ^4.20.6 |
 | typescript | ^5.9.3 |
 
-### API Routes (73)
+### API Routes (74)
 
 | Methods | Endpoint | File |
 | --- | --- | --- |
@@ -154,6 +154,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | GET, POST | `/api/batches/:id/attendance` | `src/app/api/batches/[id]/attendance/route.ts` |
 | GET | `/api/batches/:id/roster` | `src/app/api/batches/[id]/roster/route.ts` |
 | DELETE, GET, POST | `/api/batches/:id/students` | `src/app/api/batches/[id]/students/route.ts` |
+| POST | `/api/batches/:id/transfer-students` | `src/app/api/batches/[id]/transfer-students/route.ts` |
 | GET | `/api/batches/occupied` | `src/app/api/batches/occupied/route.ts` |
 | GET, POST | `/api/course-content` | `src/app/api/course-content/route.ts` |
 | DELETE, GET, PATCH | `/api/course-content/:id` | `src/app/api/course-content/[id]/route.ts` |
@@ -306,12 +307,14 @@ The exact route, page, model, component, library, script and environment-variabl
 | Subject | Mongoose default | `src/models/Subject.ts` |
 | User | Mongoose default | `src/models/User.ts` |
 
-### Server Libraries & Feature Modules (46)
+### Server Libraries & Feature Modules (48)
 
+- `src/features/batches/print/printBatchSheet.ts`
 - `src/features/students/print/printStudentForm.ts`
 - `src/features/students/print/studentForPrint.ts`
 - `src/lib/academics/batch-code.ts`
 - `src/lib/academics/batch-locks.ts`
+- `src/lib/academics/batch-movement.ts`
 - `src/lib/academics/batch-option.ts`
 - `src/lib/academics/batch-slots.ts`
 - `src/lib/academics/student-batches.ts`
@@ -355,7 +358,7 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/lib/student-write-data.ts`
 - `src/lib/timetable.ts`
 
-### Client / Shared Components (66)
+### Client / Shared Components (68)
 
 - `src/components/BrandLogo.tsx`
 - `src/components/GlobalQuickSearch.tsx`
@@ -395,6 +398,7 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/components/students/BulkStudentImportClient.tsx`
 - `src/components/students/BulkStudentPhotoUpload.tsx`
 - `src/components/students/DropoutActions.tsx`
+- `src/components/students/DropoutRegister.tsx`
 - `src/components/students/FeeLedgerClient.tsx`
 - `src/components/students/FeeReceiptSheet.tsx`
 - `src/components/students/FeeReceiptWorkspace.tsx`
@@ -415,6 +419,7 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/components/students/profile/StudentProfileHero.tsx`
 - `src/components/students/profile/StudentRegistrationIdentity.tsx`
 - `src/components/students/profile/StudentRegistrationInfo.tsx`
+- `src/components/students/profile/StudentTransitionPanel.tsx`
 - `src/components/students/profile/edit-fields/StudentAddressFields.tsx`
 - `src/components/students/profile/edit-fields/StudentContactFields.tsx`
 - `src/components/students/profile/edit-fields/StudentEnclosureFields.tsx`

@@ -13,8 +13,21 @@ const schema = new Schema({
   effectiveDate: { type: Date, default: Date.now },
   createdBy: { type: Schema.Types.ObjectId, ref: "User" },
   createdByName: { type: String, default: "", trim: true },
+  createdByRole: { type: String, default: "", trim: true },
+  // Additive snapshots: older log rows simply have none of these, so they stay
+  // valid. They let the UI show faculty/series/schedules and the attendance
+  // footprint of both batches without extra joins.
+  fromFaculty: { type: String, default: "", trim: true },
+  toFaculty: { type: String, default: "", trim: true },
+  fromSeries: { type: [String], default: [] },
+  toSeries: { type: [String], default: [] },
+  fromSchedule: { type: Schema.Types.Mixed, default: null },
+  toSchedule: { type: Schema.Types.Mixed, default: null },
+  attendanceSnapshot: { type: Schema.Types.Mixed, default: null },
 }, { timestamps: true, strict: "throw" });
 
+// Dropout register preloads the latest DROPPED_OUT row per student in bulk.
+schema.index({ action: 1, studentId: 1, createdAt: -1 });
 schema.index({ studentId: 1, createdAt: -1 });
 schema.index({ action: 1, createdAt: -1 });
 export type StudentMovementLogDocument = InferSchemaType<typeof schema>;

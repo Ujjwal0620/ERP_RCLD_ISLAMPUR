@@ -3,10 +3,12 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { Printer } from "lucide-react";
 import WeeklyTimetableGrid, { selectionKey } from "@/components/academics/WeeklyTimetableGrid";
 import type { SlotColumn } from "@/lib/timetable";
 import { formatINR } from "@/lib/format";
 import { formatBatchOptionLabel } from "@/lib/academics/batch-option";
+import { printBatchSheet } from "@/features/batches/print/printBatchSheet";
 
 type CourseOption = { code: string; name: string };
 type FacultyOption = { id: string; name: string };
@@ -16,10 +18,86 @@ export type BatchWorkspaceData = {
   facultyId: string; facultyName: string; startDate: string; endDate: string; capacity: number;
   status: string; room: string; notes: string; schedule: Slot[]; active: boolean;
 };
+type MovementInfo = {
+  action: string;
+  remark: string;
+  occurredAt?: string | null;
+  actor?: string;
+  actorRole?: string;
+  fromBatchCode?: string;
+  toBatchCode?: string;
+  fromBatchName?: string;
+  toBatchName?: string;
+  fromFaculty?: string;
+  toFaculty?: string;
+  fromSeries?: string[];
+  toSeries?: string[];
+  attendanceSnapshot?: { from?: { total?: number; present?: number; percentage?: number }; to?: { total?: number; present?: number; percentage?: number } } | null;
+};
 type RosterRow = {
   index: number; id: string; name: string; stCode: string; formNo: string; mobile: string; course: string; status: string;
   fee: { totalFee: number; paid: number; due: number; monthlyInstallment: number; monthlyDuePrevious: number; monthlyDueCurrent: number; monthlyDueTotal: number; feeStatus: string };
+  movementCount?: number;
+  latestMovement?: MovementInfo | null;
+  shiftedIntoThisBatch?: boolean;
+  rejoinedIntoThisBatch?: boolean;
 };
+type BatchMeta = {
+  id: string; code: string; name: string; courseCode: string; courseName: string; capacity: number; status: string;
+  facultyName: string; facultyDisplay: string; series: string[]; timingSummary: string;
+};
+
+function movementBadge(row: RosterRow) {
+  const movement = row.latestMovement;
+  if (!movement) return null;
+  if (row.shiftedIntoThisBatch) {
+    return {
+      label: `Shifted: ${movement.fromBatchCode || "—"} → ${movement.toBatchCode || "—"}`,
+      tone: "shift",
+      title: `Shifted on ${movement.occurredAt ? new Date(movement.occurredAt).toLocaleDateString("en-GB") : "—"} · From: ${movement.fromBatchCode || "—"}${movement.fromBatchName ? ` (${movement.fromBatchName})` : ""} — ${movement.fromFaculty || "Unassigned"} → To: ${movement.toBatchCode || "—"}${movement.toBatchName ? ` (${movement.toBatchName})` : ""} — ${movement.toFaculty || "Unassigned"}${movement.remark ? ` · Remark: ${movement.remark}` : ""}`,
+    };
+  }
+  if (row.rejoinedIntoThisBatch) {
+    return {
+      label: `Rejoined (Drop Back) → ${movement.toBatchCode || "—"}`,
+      tone: "rejoin",
+      title: `Rejoined on ${movement.occurredAt ? new Date(movement.occurredAt).toLocaleDateString("en-GB") : "—"}${movement.remark ? ` · Remark: ${movement.remark}` : ""}`,
+    };
+  }
+  return null;
+}
+
+function movementRoute(row: RosterRow): { pill: string; route: string; tone: string; detail: string } {
+  const movement = row.latestMovement;
+  if (!movement) return { pill: "Current", route: "—", tone: "current", detail: "No batch movement recorded." };
+  const footprint = movement.attendanceSnapshot?.from;
+  const footprintText = footprint ? `Attendance: ${footprint.total ?? 0} records · ${footprint.percentage ?? 0}% present` : "Attendance: no records in previous batch";
+  if (movement.action === "TRANSFERRED") {
+    return {
+      pill: "Shifted",
+      route: `${movement.fromBatchCode || "—"} → ${movement.toBatchCode || "—"}`,
+      tone: "shift",
+      detail: `From: ${movement.fromBatchCode || "—"}${movement.fromBatchName ? ` — ${movement.fromBatchName}` : ""} (${movement.fromFaculty || "Unassigned"}) → To: ${movement.toBatchCode || "—"}${movement.toBatchName ? ` — ${movement.toBatchName}` : ""} (${movement.toFaculty || "Unassigned"})\nSeries: ${(movement.fromSeries || []).join(", ") || "—"} → ${(movement.toSeries || []).join(", ") || "—"}\n${movement.remark ? `Remark: ${movement.remark}\n` : ""}${footprintText}`,
+    };
+  }
+  if (movement.action === "REJOINED") {
+    return {
+      pill: "Rejoined",
+      route: `Dropout → ${movement.toBatchCode || "—"}`,
+      tone: "rejoin",
+      detail: `Drop back to ${movement.toBatchCode || "—"} (${movement.toFaculty || "Unassigned"})\n${movement.remark ? `Remark: ${movement.remark}\n` : ""}${footprintText}`,
+    };
+  }
+  if (movement.action === "DROPPED_OUT") {
+    return {
+      pill: "Dropped Out",
+      route: `${movement.fromBatchCode || row.stCode || "—"} → Dropout`,
+      tone: "dropout",
+      detail: `${movement.remark ? `Remark: ${movement.remark}\n` : ""}${footprintText}`,
+    };
+  }
+  return { pill: "Current", route: "—", tone: "current", detail: movement.remark || "No route recorded." };
+}
 type BatchOption = {
   id: string;
   batchCode: string;
@@ -65,14 +143,24 @@ export default function BatchWorkspace({ batch, courses, faculty }: { batch: Bat
   const [moveToBatchId, setMoveToBatchId] = useState("");
   const [allBatches, setAllBatches] = useState<BatchOption[]>([]);
   const [actionBusy, setActionBusy] = useState(false);
+  const [batchMeta, setBatchMeta] = useState<BatchMeta | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkTargetId, setBulkTargetId] = useState("");
+  const [bulkRemark, setBulkRemark] = useState("");
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   async function loadRoster(date = asOf) {
     setLoading(true);
     try {
       const res = await fetch(`/api/batches/${batch.id}/roster?date=${encodeURIComponent(date)}`, { cache: "no-store" });
-      const json = await res.json().catch(() => ({})) as { students?: RosterRow[]; totals?: typeof totals; error?: string };
+      const json = await res.json().catch(() => ({})) as { students?: RosterRow[]; totals?: typeof totals; batch?: BatchMeta; error?: string };
       if (!res.ok) throw new Error(json.error || "LOAD_FAILED");
-      setRoster(Array.isArray(json.students) ? json.students : []);
+      const nextRoster = Array.isArray(json.students) ? json.students : [];
+      setRoster(nextRoster);
+      if (json.batch) setBatchMeta(json.batch);
+      // Drop selections that no longer exist (shifted/dropped students).
+      setSelectedIds((prev) => prev.filter((id) => nextRoster.some((row) => row.id === id)));
       if (json.totals) setTotals(json.totals);
     } catch (e) { setMessage(e instanceof Error ? e.message : "LOAD_FAILED"); }
     finally { setLoading(false); }
@@ -176,18 +264,71 @@ export default function BatchWorkspace({ batch, courses, faculty }: { batch: Bat
 
   async function doMovement(action: 'TRANSFERRED' | 'DROPPED_OUT' | 'REJOINED') {
     if (!actionStudent) return;
-    if ((action === 'TRANSFERRED' || action === 'REJOINED') && !moveToBatchId) { setMessage('Select target batch.'); return; }
-    if (action === 'DROPPED_OUT' && !window.confirm(`Mark ${actionStudent.name} as dropout from this batch? Student/fee records will remain intact.`)) return;
-    setActionBusy(true);
+    if ((action === 'TRANSFERRED' || action === 'REJOINED') && !moveToBatchId) { setMessage('Select a destination batch.'); return; }
+    if (moveRemark.trim().length < 3) { setMessage('Enter a remark of at least 3 characters.'); return; }
+    if (action === 'DROPPED_OUT' && !window.confirm(`Mark ${actionStudent.name} as dropout? The seat is freed and the student appears in the Dropout register. Fees, payments and history stay intact.`)) return;
+    setActionBusy(true); setMessage('');
     try {
-      const res = await fetch(`/api/students/${actionStudent.id}/movement`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, fromBatchId: batch.id, toBatchId: moveToBatchId || undefined, remark: moveRemark }) });
+      const res = await fetch(`/api/students/${actionStudent.id}/movement`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, fromBatchId: batch.id, toBatchId: moveToBatchId || undefined, remark: moveRemark.trim() }) });
       const json = await res.json().catch(() => ({})) as { ok?: boolean; error?: string };
       if (!res.ok || !json.ok) throw new Error(json.error || 'MOVEMENT_FAILED');
-      setMessage(`${actionStudent.name}: ${action.toLowerCase().replace('_', ' ')} saved.`);
+      setMessage(`${actionStudent.name}: ${action === 'TRANSFERRED' ? 'shifted' : action === 'DROPPED_OUT' ? 'marked dropout' : 'rejoined'} successfully.`);
       setActionStudent(null); setMoveRemark(''); setMoveToBatchId('');
       await loadRoster(asOf); await loadAttendance(attDate);
+      router.refresh();
     } catch (e) { setMessage(e instanceof Error ? e.message : 'MOVEMENT_FAILED'); }
     finally { setActionBusy(false); }
+  }
+
+  async function shiftSelected() {
+    if (!selectedIds.length) return;
+    if (!bulkTargetId) { setMessage('Select a destination batch.'); return; }
+    if (bulkRemark.trim().length < 3) { setMessage('Enter a remark of at least 3 characters.'); return; }
+    setBulkBusy(true); setMessage('');
+    try {
+      const res = await fetch(`/api/batches/${batch.id}/transfer-students`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ studentIds: selectedIds, toBatchId: bulkTargetId, remark: bulkRemark.trim() }),
+      });
+      const json = await res.json().catch(() => ({})) as { ok?: boolean; error?: string; shifted?: number };
+      if (!res.ok || !json.ok) throw new Error(json.error || 'SHIFT_FAILED');
+      setMessage(`${json.shifted ?? selectedIds.length} student(s) shifted successfully.`);
+      setSelectedIds([]); setBulkOpen(false); setBulkTargetId(''); setBulkRemark('');
+      await loadRoster(asOf); await loadAttendance(attDate);
+      router.refresh();
+    } catch (e) { setMessage(e instanceof Error ? e.message : 'SHIFT_FAILED'); }
+    finally { setBulkBusy(false); }
+  }
+
+  function printSheet() {
+    printBatchSheet({
+      batch: {
+        code: batchMeta?.code || data.code,
+        name: batchMeta?.name || data.name,
+        courseCode: batchMeta?.courseCode || data.courseCode,
+        courseName: batchMeta?.courseName || data.courseName,
+        facultyDisplay: batchMeta?.facultyDisplay || data.facultyName || "Unassigned",
+        series: batchMeta?.series || [],
+        timingSummary: batchMeta?.timingSummary || "Timing not set",
+        capacity: Number(batchMeta?.capacity ?? data.capacity ?? 0),
+        room: data.room || "",
+      },
+      students: roster.map((row) => ({
+        name: row.name,
+        stCode: row.stCode,
+        formNo: row.formNo,
+        mobile: row.mobile,
+        course: row.course,
+        fee: row.fee,
+        movementTag: row.shiftedIntoThisBatch && row.latestMovement
+          ? `Shifted: ${row.latestMovement.fromBatchCode || "—"} → ${row.latestMovement.toBatchCode || "—"}`
+          : row.rejoinedIntoThisBatch
+            ? `Rejoined → ${row.latestMovement?.toBatchCode || "—"}`
+            : "",
+      })),
+      totals,
+    });
   }
 
   async function saveAttendance() {
@@ -213,7 +354,7 @@ export default function BatchWorkspace({ batch, courses, faculty }: { batch: Bat
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <Link href="/dashboard/batches" className="secondary-action">Back to Batches</Link>
-          <Link href={`/dashboard/batches/${batch.id}/sheet`} className="secondary-action">Printable Batch Sheet</Link>
+          <button type="button" className="primary-action" onClick={printSheet} disabled={loading}><Printer size={14} /> Print Batch Sheet</button>
           <button type="button" className="secondary-action" onClick={() => setEditing((v) => !v)}>{editing ? "Close edit" : "Edit Batch"}</button>
           <button type="button" className="secondary-action" onClick={() => { void loadRoster(asOf); void loadAttendance(attDate); }}>Refresh</button>
           <button type="button" className="secondary-action danger-action" disabled={busy} onClick={() => void deleteBatch()}>Delete Batch</button>
@@ -265,19 +406,44 @@ export default function BatchWorkspace({ batch, courses, faculty }: { batch: Bat
 
     <div className="erp-card">
       <div className="erp-card-head">
-        <div><h3>Batch sheet / roster</h3><p>Assigned students with live fee summary (authoritative fee logic). Removing a student removes batch membership only; student/fee/payment data remains intact.</p></div>
+        <div><h3>Batch sheet / roster</h3><p>Assigned students with live fee summary and movement route. Removing a student removes batch membership only; student/fee/payment data remains intact.</p></div>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <label style={{ display: "flex", gap: 6, alignItems: "center" }}><span className="muted">As of</span><input type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} /></label>
           <button type="button" className="secondary-action" onClick={() => void loadRoster(asOf)}>Apply</button>
+          {selectedIds.length > 0 && <button type="button" className="primary-action" onClick={() => setBulkOpen(true)}>Shift Selected ({selectedIds.length})</button>}
         </div>
       </div>
       <div className="student-table-wrap"><table className="student-table">
-        <thead><tr><th>#</th><th>Student</th><th>Mobile</th><th>Course</th><th>Total fee</th><th>Paid</th><th>Due</th><th>Monthly inst.</th><th>Monthly due</th><th>Status</th><th>Actions</th></tr></thead>
-        <tbody>{roster.map((r) => <tr key={r.id}>
+        <thead><tr>
+          <th style={{ width: 34 }}>
+            <input
+              type="checkbox"
+              aria-label="Select all students"
+              checked={roster.length > 0 && selectedIds.length === roster.length}
+              onChange={(e) => setSelectedIds(e.target.checked ? roster.map((row) => row.id) : [])}
+            />
+          </th>
+          <th>#</th><th>Student</th><th>Mobile</th><th>Course</th><th>Batch Movement</th><th>Total fee</th><th>Paid</th><th>Due</th><th>Monthly inst.</th><th>Monthly due</th><th>Status</th><th>Actions</th>
+        </tr></thead>
+        <tbody>{roster.map((r) => {
+          const badge = movementBadge(r);
+          const route = movementRoute(r);
+          return <tr key={r.id}>
+          <td><input type="checkbox" aria-label={`Select ${r.name}`} checked={selectedIds.includes(r.id)} onChange={(e) => setSelectedIds((prev) => e.target.checked ? [...prev, r.id] : prev.filter((id) => id !== r.id))} /></td>
           <td className="tabular-nums">{r.index}</td>
-          <td><b>{r.name}</b><div className="muted" style={{ fontSize: 12 }}>{r.stCode || r.formNo || "—"}</div></td>
+          <td>
+            <b>{r.name}</b>
+            {badge && <div style={{ marginTop: 3 }}><span className="status-pill" title={badge.title} style={{ fontSize: 11, fontWeight: 700, background: badge.tone === "shift" ? "#e0e7ff" : "#ccfbf1", color: badge.tone === "shift" ? "#3730a3" : "#115e59", border: `1px solid ${badge.tone === "shift" ? "#818cf8" : "#5eead4"}` }}>{badge.label}</span></div>}
+            <div className="muted" style={{ fontSize: 12 }}>{r.stCode || r.formNo || "—"}</div>
+          </td>
           <td className="tabular-nums">{r.mobile ? <a href={`tel:${r.mobile}`} style={{ color: '#1d4ed8', textDecoration: 'none' }}>{r.mobile}</a> : "—"}</td>
           <td>{r.course || "—"}</td>
+          <td>
+            <span className={`status-pill ${route.tone === "dropout" ? "bad" : route.tone === "rejoin" ? "ok" : ""}`} title={route.detail} style={{ fontSize: 11, ...(route.tone === "shift" ? { background: "#e0e7ff", color: "#3730a3", border: "1px solid #818cf8" } : {}) }}>{route.pill}</span>
+            {r.latestMovement && <div style={{ fontSize: 11, marginTop: 3, fontWeight: 600 }}>{route.route}</div>}
+            {r.latestMovement?.occurredAt && <div className="muted" style={{ fontSize: 10 }}>{new Date(r.latestMovement.occurredAt).toLocaleDateString("en-GB")}</div>}
+            {r.latestMovement && <div className="muted" style={{ fontSize: 10 }} title={route.detail}>{r.latestMovement.remark || "View details on hover"}</div>}
+          </td>
           <td className="tabular-nums">{formatINR(r.fee.totalFee)}</td>
           <td className="tabular-nums">{formatINR(r.fee.paid)}</td>
           <td className="tabular-nums" style={{ color: r.fee.due > 0 ? "#b91c1c" : "#166534", fontWeight: 700 }}>{formatINR(r.fee.due)}</td>
@@ -286,17 +452,20 @@ export default function BatchWorkspace({ batch, courses, faculty }: { batch: Bat
           <td><span className={`status-pill ${r.fee.due <= 0 ? "ok" : "warn"}`}>{r.fee.feeStatus}</span></td>
           <td>
             <div className="id-row-action">
-              <Link href={`/dashboard/students/${encodeURIComponent(r.stCode || r.id)}`} className="table-link">Profile</Link>
               <details className="inline-menu">
-                <summary className="table-link" style={{ listStyle: 'none', cursor: 'pointer' }}>⋮</summary>
+                <summary className="table-link" style={{ listStyle: 'none', cursor: 'pointer' }} title="Student actions">⋮</summary>
                 <div className="inline-menu-panel">
-                  <button type="button" className="table-link" onClick={() => { setActionStudent(r); setCallRemark(''); setMoveRemark(''); setMoveToBatchId(''); }}>Call / Move / Dropout</button>
+                  <button type="button" className="table-link" onClick={() => { setActionStudent(r); setCallRemark(''); setMoveRemark(''); setMoveToBatchId(''); }}>Shift Batch</button>
+                  <button type="button" className="table-link" onClick={() => { setActionStudent(r); setCallRemark(''); setMoveRemark(''); setMoveToBatchId(''); }}>Drop Out</button>
+                  <Link className="table-link" href={`/dashboard/students/${encodeURIComponent(r.stCode || r.id)}`}>Student History</Link>
+                  <button type="button" className="table-link" onClick={() => { setActionStudent(r); setCallRemark(''); setMoveRemark(''); setMoveToBatchId(''); }}>Call / Remark</button>
                   <button type="button" className="table-link" onClick={() => void removeFromBatch(r.id, r.name)}>Remove from batch</button>
                 </div>
               </details>
             </div>
           </td>
-        </tr>)}</tbody>
+        </tr>;
+        })}</tbody>
       </table></div>
       {loading && <p className="empty-copy">Loading roster...</p>}
       {!loading && !roster.length && <p className="empty-copy">No students assigned to this batch yet. Use Students page bulk-assign (select unassigned students) to send them here.</p>}
@@ -357,12 +526,37 @@ export default function BatchWorkspace({ batch, courses, faculty }: { batch: Bat
               {allBatches.filter((b) => b.id !== batch.id).map((b) => <option key={b.id} value={b.id}>{formatBatchOptionLabel(b)}</option>)}
             </select>
           </label>
-          <label>Remark<textarea rows={2} value={moveRemark} onChange={(e) => setMoveRemark(e.target.value)} placeholder="Reason / note" /></label>
+          <label>Remark (required, min 3 characters)<textarea rows={2} value={moveRemark} onChange={(e) => setMoveRemark(e.target.value)} placeholder="Reason / note" /></label>
+          <div className="muted" style={{ fontSize: 11, marginTop: -4 }}>Selected destination is used by Shift Batch. Drop Out does not need a batch.</div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button type="button" className="secondary-action" disabled={actionBusy} onClick={() => void doMovement('TRANSFERRED')}>Transfer to selected batch</button>
-            <button type="button" className="secondary-action danger-action" disabled={actionBusy} onClick={() => void doMovement('DROPPED_OUT')}>Mark Dropout</button>
+            <button type="button" className="primary-action" disabled={actionBusy || moveRemark.trim().length < 3 || !moveToBatchId} onClick={() => void doMovement('TRANSFERRED')}>{actionBusy ? 'Saving...' : 'Shift Batch'}</button>
+            <button type="button" className="secondary-action danger-action" disabled={actionBusy || moveRemark.trim().length < 3} onClick={() => void doMovement('DROPPED_OUT')}>Mark Dropout</button>
           </div>
         </div>
+      </div>
+    </div>}
+
+    {bulkOpen && <div className="erp-card" style={{ border: '2px solid #2563eb' }}>
+      <div className="erp-card-head">
+        <div>
+          <h3 style={{ margin: 0 }}>Shift selected students ({selectedIds.length})</h3>
+          <p style={{ margin: '4px 0 0' }}>They leave this batch and appear only in the destination batch. Fees, payments and history stay intact.</p>
+        </div>
+        <button type="button" className="secondary-action" onClick={() => setBulkOpen(false)}>Close</button>
+      </div>
+      <div className="student-form-grid">
+        <label>Destination batch
+          <select value={bulkTargetId} onChange={(e) => setBulkTargetId(e.target.value)}>
+            <option value="">Select batch</option>
+            {allBatches.filter((b) => b.id !== batch.id).map((b) => <option key={b.id} value={b.id}>{formatBatchOptionLabel(b)}</option>)}
+          </select>
+        </label>
+        <label>Remark (required, min 3 characters)
+          <textarea rows={2} value={bulkRemark} onChange={(e) => setBulkRemark(e.target.value)} placeholder="Reason for shifting these students" />
+        </label>
+      </div>
+      <div className="form-actions">
+        <button type="button" className="primary-action" disabled={bulkBusy || !bulkTargetId || bulkRemark.trim().length < 3} onClick={() => void shiftSelected()}>{bulkBusy ? 'Shifting...' : `Shift Selected (${selectedIds.length})`}</button>
       </div>
     </div>}
   </section>;

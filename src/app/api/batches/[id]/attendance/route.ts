@@ -2,9 +2,9 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { connectToDatabase } from "@/lib/db";
 import { requirePermission } from "@/lib/auth";
+import { batchMembershipFilter } from "@/lib/academics/student-batches";
 import Batch from "@/models/Batch";
 import Student from "@/models/Student";
-import Enrollment from "@/models/Enrollment";
 import StudentAttendance from "@/models/StudentAttendance";
 
 export const runtime = "nodejs";
@@ -26,11 +26,10 @@ const postSchema = z.object({
 async function getBatchStudents(batchId: string) {
   const batch = await Batch.findById(batchId).lean();
   if (!batch) return { batch: null, students: [] as Record<string, unknown>[] };
-  const names = [String(batch.name || "").trim(), String(batch.code || "").trim()].filter(Boolean);
-  const enrollmentStudentIds = await Enrollment.find({ $or: [{ batchId: batch._id }, { batchNameSnapshot: { $in: names } }] }).select("studentId").lean().catch(() => []);
-  const students = await Student.find({
-    $or: [{ batch: { $in: names } }, { batchCode: { $in: names } }, { batchCodes: { $in: names } }, { batchIds: batch._id }, { _id: { $in: enrollmentStudentIds.map((e) => e.studentId) } }]
-  }).select("_id fullName studentName stCode studentNumber enrollmentNo regnNo primaryPhone mobileNumber studentMobile courseCode courseName status").sort({ fullName: 1, studentName: 1 }).lean();
+  // Exact single-batch membership only. Enrollment snapshots can be stale and
+  // must not put a shifted student back into this attendance sheet.
+  const students = await Student.find(batchMembershipFilter(batch))
+    .select("_id fullName studentName stCode studentNumber enrollmentNo regnNo primaryPhone mobileNumber studentMobile courseCode courseName status").sort({ fullName: 1, studentName: 1 }).lean();
   return { batch, students: students as unknown as Record<string, unknown>[] };
 }
 

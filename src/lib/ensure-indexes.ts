@@ -98,6 +98,8 @@ async function createCanonicalIndexes(): Promise<void> {
     // Supports the directory's course dropdown (`distinct("courseName")`) and
     // course filtering without a collection scan.
     Student.collection.createIndex({ courseName: 1 }, { name: "student_course_name" }),
+    // Single-batch lookups (`batchId`) are used by every roster/count path.
+    Student.collection.createIndex({ batchId: 1 }, { name: "student_batch_id" }),
     // Declared on ImportConflict but created here as well so an existing
     // deployment picks it up on startup without a manual migration.
     ImportConflict.collection.createIndex({ status: 1, createdAt: -1 }, { name: "import_conflict_open_recent" })

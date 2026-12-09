@@ -5,6 +5,8 @@ import Student from "@/models/Student";
 import Batch from "@/models/Batch";
 import Link from "next/link";
 import DropoutActions from "@/components/students/DropoutActions";
+import { formatBatchOptionLabel } from "@/lib/academics/batch-option";
+import { type BatchLike, countBatchStudentsForMany } from "@/lib/academics/student-batches";
 
 export const dynamic = "force-dynamic";
 
@@ -14,14 +16,31 @@ export default async function Page() {
 
   const [logs, batches] = await Promise.all([
     StudentMovementLog.find({ action: { $in: ["DROPPED_OUT", "REJOINED"] } }).sort({ createdAt: -1 }).limit(200).lean(),
-    Batch.find({ active: { $ne: false }, status: { $in: ["PLANNED", "ACTIVE"] } }).select("code name courseCode").sort({ code: 1 }).lean(),
+    Batch.find({ active: { $ne: false }, status: { $in: ["PLANNED", "ACTIVE"] } })
+      .select("code batchCode name courseCode courseName capacity facultyName schedule series")
+      .sort({ code: 1 })
+      .lean(),
   ]);
 
-  const studentIds = [...new Set(logs.map((l) => String(l.studentId)))];
-  const students = await Student.find({ _id: { $in: studentIds } }).select("_id fullName studentName stCode studentNumber regnNo primaryPhone mobileNumber courseCode courseName status").lean();
-  const studentMap = new Map(students.map((s) => [String(s._id), s]));
+  const batchCounts = await countBatchStudentsForMany(batches as unknown as BatchLike[]);
+  const batchOptions = batches.map((b) => {
+    const assignedCount = batchCounts.get(String(b._id)) ?? 0;
+    const capacity = Number(b.capacity || 0);
+    return {
+      id: String(b._id),
+      label: formatBatchOptionLabel({
+        ...b,
+        assignedCount,
+        remaining: capacity > 0 ? Math.max(0, capacity - assignedCount) : null,
+      }),
+    };
+  });
 
-  const batchOptions = batches.map((b) => ({ id: String(b._id), label: `${String(b.code || "")} — ${String(b.name || "")}${b.courseCode ? ` (${String(b.courseCode)})` : ""}` }));
+  const studentIds = [...new Set(logs.map((l) => String(l.studentId)))];
+  const students = await Student.find({ _id: { $in: studentIds } })
+    .select("_id fullName studentName stCode studentNumber regnNo primaryPhone mobileNumber courseCode courseName status")
+    .lean();
+  const studentMap = new Map(students.map((s) => [String(s._id), s]));
 
   return <section className="page-stack">
     <div className="erp-card">

@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
 import { requirePermission } from "@/lib/auth";
+import { batchMembershipFilter } from "@/lib/academics/student-batches";
 import Batch from "@/models/Batch";
 import Student from "@/models/Student";
-import Enrollment from "@/models/Enrollment";
 import { buildBatchRosterFees } from "@/lib/fees/batch-student-fee";
 
 export const runtime = "nodejs";
@@ -22,18 +22,9 @@ export async function GET(request: Request, { params }: Params) {
     const batch = await Batch.findById(id).lean();
     if (!batch) return NextResponse.json({ error: "Batch not found." }, { status: 404 });
 
-    const names = [String(batch.name || "").trim(), String(batch.code || "").trim()].filter(Boolean);
-    const enrollmentStudentIds = await Enrollment.find({ $or: [{ batchId: batch._id }, { batchNameSnapshot: { $in: names } }] }).select("studentId").lean().catch(() => []);
-    const studentFilter = {
-      $or: [
-        { batch: { $in: names } },
-        { batchCode: { $in: names } },
-        { batchCodes: { $in: names } },
-        { batchIds: batch._id },
-        { _id: { $in: enrollmentStudentIds.map((e) => e.studentId) } },
-      ],
-    };
-    const students = await Student.find(studentFilter)
+    // Exact single-batch membership only. Enrollment snapshots are historical
+    // and must not re-add a student who has since been shifted to another batch.
+    const students = await Student.find(batchMembershipFilter(batch))
       .select("_id fullName studentName stCode studentNumber enrollmentNo regnNo studentCode registrationNoHo formNo courseCode courseName course currentCourse primaryPhone mobileNumber studentMobile admissionDate dateOfAdmission totalFee fee totalFeesPaid dueAmount status batch")
       .sort({ fullName: 1, studentName: 1 }).limit(500).lean();
 

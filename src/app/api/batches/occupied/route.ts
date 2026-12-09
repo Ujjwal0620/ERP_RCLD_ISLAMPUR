@@ -1,15 +1,28 @@
 import { NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
 import { requirePermission } from "@/lib/auth";
+import { LIVE_BATCH_FILTER, slotConflictKey, timetableCellKey } from "@/lib/academics/batch-slots";
+import { generateWeeklyGrid, SLOT_COLUMNS } from "@/lib/timetable";
 import Batch from "@/models/Batch";
 
 export const runtime = "nodejs";
 
-function norm(s: unknown) { return String(s || "").trim().toLowerCase(); }
-function slotKey(day: unknown, time: unknown, workArea: unknown) {
-  return `${norm(day)}__${norm(time)}__${norm(workArea)}`;
-}
+type OccupiedEntry = { batchCode: string; batchName: string; status: string };
 
+/**
+ * GET /api/batches/occupied
+ *
+ * Returns the timetable cells that are already taken. Only PLANNED/ACTIVE
+ * batches reserve a slot: a COMPLETED or CANCELLED batch must never keep a cell
+ * locked forever (that was the root cause of the false "slot already occupied"
+ * errors).
+ *
+ * Keys are emitted in the same form the weekly grid UI uses
+ * (`day__time__workArea`, lower-cased). Because a slot may have been stored as
+ * either "9 AM – 10 AM" or "09:00", equivalent start times are also mapped onto
+ * the matching grid cell so the visual grid cannot show a slot as free when the
+ * server would reject it.
+ */
 export async function GET(request: Request) {
   try {
     await requirePermission("courses.manage");
@@ -17,22 +30,43 @@ export async function GET(request: Request) {
     const excludeId = (url.searchParams.get("excludeId") || "").trim();
     await connectToDatabase();
 
-    const filter: Record<string, unknown> = { active: { $ne: false }, status: { $ne: "CANCELLED" } };
-    const batches = await Batch.find(filter).select("code name status schedule active").lean();
-    const occupied: Record<string, { batchCode: string; batchName: string; status: string }> = {};
+    const batches = await Batch.find({ ...LIVE_BATCH_FILTER })
+      .select("code batchCode name status schedule")
+      .lean();
 
-    for (const b of batches) {
-      const id = String(b._id);
+    const occupied: Record<string, OccupiedEntry> = {};
+    const byConflictKey = new Map<string, OccupiedEntry>();
+
+    for (const batch of batches) {
+      const id = String(batch._id);
       if (excludeId && id === excludeId) continue;
-      const schedule = Array.isArray(b.schedule) ? b.schedule : [];
-      for (const s of schedule as Array<Record<string, unknown>>) {
-        const day = String(s.day || "");
-        const time = String(s.startTime || s.time || ""); // support legacy-ish field
-        const workArea = String(s.workArea || "");
+      const entry: OccupiedEntry = {
+        batchCode: String(batch.code || batch.batchCode || ""),
+        batchName: String(batch.name || ""),
+        status: String(batch.status || ""),
+      };
+      const schedule = Array.isArray(batch.schedule) ? batch.schedule : [];
+      for (const slot of schedule as Array<Record<string, unknown>>) {
+        const day = String(slot.day || "").trim();
+        const time = String(slot.startTime || slot.time || "").trim();
+        const workArea = String(slot.workArea || "").trim();
         if (!day || !time || !workArea) continue;
-        const key = slotKey(day, time, workArea);
-        if (!occupied[key]) {
-          occupied[key] = { batchCode: String(b.code || ""), batchName: String(b.name || ""), status: String(b.status || "") };
+        // Exact key used by the grid for this stored slot.
+        occupied[timetableCellKey(day, time, workArea)] ??= entry;
+        // Normalised key (start time parsed to minutes) used for equivalence.
+        byConflictKey.set(slotConflictKey(day, time, workArea), entry);
+      }
+    }
+
+    // Map equivalent start-time labels onto the grid's own labels so, e.g., a
+    // legacy "09:00" slot also locks the "9 AM – 10 AM" cell.
+    if (byConflictKey.size) {
+      for (const row of generateWeeklyGrid()) {
+        for (const col of SLOT_COLUMNS) {
+          const closeKey = slotConflictKey(row.day, row.time, col);
+          const match = byConflictKey.get(closeKey);
+          if (!match) continue;
+          occupied[timetableCellKey(row.day, row.time, col)] ??= match;
         }
       }
     }

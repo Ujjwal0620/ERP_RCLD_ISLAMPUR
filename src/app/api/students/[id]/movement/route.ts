@@ -29,28 +29,52 @@ async function findStudent(id: string) {
 
 function batchNames(batch: Record<string, unknown> | null) {
   if (!batch) return { id: undefined as unknown, code: "", name: "" };
-  return { id: batch._id, code: String(batch.code || ""), name: String(batch.name || batch.code || "") };
+  return {
+    id: batch._id,
+    code: String(batch.code || batch.batchCode || "").trim().toUpperCase(),
+    name: String(batch.name || batch.code || batch.batchCode || ""),
+  };
+}
+
+function currentBatchIdOf(student: Record<string, unknown>): string {
+  const direct = String(student.batchId ?? "").trim();
+  if (mongoose.isValidObjectId(direct)) return direct;
+  const list = Array.isArray(student.batchIds) ? (student.batchIds as unknown[]).map(String) : [];
+  return list.find((id) => mongoose.isValidObjectId(id)) || "";
 }
 
 async function removeFromBatch(student: Record<string, unknown>, batch: Record<string, unknown>, actorId: string) {
-  const batchName = String(batch.name || batch.code || "").trim();
-  const batchCode = String(batch.code || "").trim();
-  const codes = Array.isArray(student.batchCodes) ? (student.batchCodes as unknown[]).map(String).filter((c) => c && c !== batchCode && c !== batchName) : [];
-  const ids = Array.isArray(student.batchIds) ? (student.batchIds as unknown[]).map(String).filter((x) => x !== String(batch._id)) : [];
-  const legacy = String(student.batch || "").trim();
-  const legacyCode = String(student.batchCode || "").trim();
-  const nextLegacy = (legacy === batchName || legacy === batchCode) ? (codes[codes.length - 1] || "") : legacy;
-  const nextLegacyCode = (legacyCode === batchCode) ? (codes.find((c) => c !== batchName) || "") : legacyCode;
-  await Student.updateOne({ _id: student._id }, { $set: { batch: nextLegacy, batchCode: nextLegacyCode, batchCodes: codes, batchIds: ids, updatedBy: actorId } });
-  await Enrollment.updateMany({ studentId: student._id, batchId: batch._id }, { $set: { batchId: undefined, batchNameSnapshot: "" } }).catch(() => null);
+  const batchCode = String(batch.code || batch.batchCode || "").trim().toUpperCase();
+  const targetId = String(batch._id);
+  const ids = Array.isArray(student.batchIds) ? (student.batchIds as unknown[]).map(String) : [];
+  const codes = Array.isArray(student.batchCodes) ? (student.batchCodes as unknown[]).map((c) => String(c).trim().toUpperCase()) : [];
+  const pointedHere = ids.includes(targetId)
+    || String(student.batchId ?? "") === targetId
+    || (batchCode && (String(student.batchCode || "").trim().toUpperCase() === batchCode || codes.includes(batchCode)));
+  if (!pointedHere) return;
+
+  // Single-batch rule: dropping out removes the only membership. Fees,
+  // payments, attendance and enrollment history are untouched.
+  await Student.updateOne(
+    { _id: student._id },
+    { $set: { batch: "", batchCode: "", batchId: null, batchIds: [], batchCodes: [], updatedBy: actorId } }
+  );
 }
 
 async function addToBatch(student: Record<string, unknown>, batch: Record<string, unknown>, actorId: string) {
   const batchName = String(batch.name || batch.code || "").trim();
-  const batchCode = String(batch.code || "").trim();
+  const batchCode = String(batch.code || batch.batchCode || "").trim().toUpperCase();
+  // Single-batch rule: replace the membership atomically so a shifted student
+  // disappears from the old batch and appears only in the target batch.
   await Student.updateOne({ _id: student._id }, {
-    $set: { batch: batchName, batchCode, updatedBy: actorId },
-    $addToSet: { batchIds: batch._id, batchCodes: { $each: [batchCode, batchName].filter(Boolean) } }
+    $set: {
+      batch: batchName,
+      batchCode,
+      batchId: batch._id,
+      batchIds: [batch._id],
+      batchCodes: batchCode ? [batchCode] : [],
+      updatedBy: actorId,
+    }
   });
   await Enrollment.updateMany({ studentId: student._id, status: "ACTIVE" }, { $set: { batchId: batch._id, batchNameSnapshot: batchName } }).catch(() => null);
 }
@@ -86,19 +110,27 @@ export async function POST(request: Request, { params }: Params) {
     if (!student) return NextResponse.json({ error: "Student not found." }, { status: 404 });
     const s = student.toObject() as Record<string, unknown>;
 
-    const fromBatch = parsed.data.fromBatchId && mongoose.isValidObjectId(parsed.data.fromBatchId) ? await Batch.findById(parsed.data.fromBatchId).lean() as Record<string, unknown> | null : null;
-    const toBatch = parsed.data.toBatchId && mongoose.isValidObjectId(parsed.data.toBatchId) ? await Batch.findById(parsed.data.toBatchId).lean() as Record<string, unknown> | null : null;
-    const from = batchNames(fromBatch);
+    const fromBatch = parsed.data.fromBatchId && mongoose.isValidObjectId(parsed.data.fromBatchId)
+      ? await Batch.findById(parsed.data.fromBatchId).lean() as Record<string, unknown> | null
+      : null;
+    const toBatch = parsed.data.toBatchId && mongoose.isValidObjectId(parsed.data.toBatchId)
+      ? await Batch.findById(parsed.data.toBatchId).lean() as Record<string, unknown> | null
+      : null;
+    // Dropout/rejoin often rely on the stored membership rather than a client
+    // supplied id. Resolve the real current batch so detaching is exact.
+    const resolvedFromBatch = fromBatch
+      || (currentBatchIdOf(s) ? await Batch.findById(currentBatchIdOf(s)).lean() as Record<string, unknown> | null : null);
+    const from = batchNames(resolvedFromBatch);
     const to = batchNames(toBatch);
     const effectiveDate = parsed.data.effectiveDate ? new Date(parsed.data.effectiveDate) : new Date();
 
     if (parsed.data.action === "DROPPED_OUT") {
-      if (fromBatch) await removeFromBatch(s, fromBatch, actor.id);
+      if (resolvedFromBatch) await removeFromBatch(s, resolvedFromBatch, actor.id);
       // mark status as dropout but keep all records/fees/history
       await Student.updateOne({ _id: student._id }, { $set: { status: "DROPPED_OUT", archived: false, updatedBy: actor.id } });
     } else if (parsed.data.action === "TRANSFERRED") {
       if (!toBatch) return NextResponse.json({ error: "Target batch is required for transfer." }, { status: 400 });
-      if (fromBatch) await removeFromBatch(s, fromBatch, actor.id);
+      if (resolvedFromBatch) await removeFromBatch(s, resolvedFromBatch, actor.id);
       // refresh student snapshot after removal
       const fresh = await Student.findById(student._id).lean() as Record<string, unknown> | null;
       await addToBatch(fresh || s, toBatch, actor.id);

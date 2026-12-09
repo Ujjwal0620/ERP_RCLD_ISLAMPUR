@@ -16,6 +16,16 @@ const slotSchema = new Schema(
 const schema = new Schema(
   {
     code: { type: String, required: true, trim: true, uppercase: true, unique: true, index: true, maxlength: 40 },
+    // Legacy compatibility: the older app keyed batches by `batchCode` inside a
+    // branch and left unique indexes on the collection. Writing both fields
+    // keeps those indexes satisfied so a second batch can never fail with
+    // E11000 on a missing `batchCode`.
+    branchId: { type: String, default: "ISLAMPUR", trim: true },
+    batchCode: { type: String, default: "", trim: true, uppercase: true, maxlength: 40 },
+    // Legacy timetable reservations used these snapshots. They are additive and
+    // help old reports/imports keep working; nothing reads them as authority.
+    series: { type: [String], default: [] },
+    slotKeys: { type: [String], default: [] },
     name: { type: String, required: true, trim: true, maxlength: 180 },
     courseId: { type: Schema.Types.ObjectId, ref: "Course", index: true },
     courseCode: { type: String, default: "", trim: true, uppercase: true, index: true },

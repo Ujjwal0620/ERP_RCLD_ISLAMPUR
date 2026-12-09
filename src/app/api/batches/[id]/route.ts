@@ -1,10 +1,24 @@
 import { NextResponse } from "next/server";
+import mongoose from "mongoose";
 import { z } from "zod";
 import { connectToDatabase } from "@/lib/db";
 import { requirePermission } from "@/lib/auth";
+import { duplicateKeyFields, isDuplicateKeyError } from "@/lib/academics/batch-code";
+import { pruneOrphanedSlotLocks } from "@/lib/academics/batch-locks";
+import { findBatchScheduleConflicts, seriesCodesOf, slotConflictKey, slotKeysOf } from "@/lib/academics/batch-slots";
+import {
+  type BatchLike,
+  batchCodesOf,
+  batchMembershipFilter,
+  countBatchStudents,
+  removeStudentsFromSpecificBatch,
+} from "@/lib/academics/student-batches";
+import { writeDeletionBackup } from "@/lib/data-safety";
+import AuditLog from "@/models/AuditLog";
 import Batch from "@/models/Batch";
 import Course from "@/models/Course";
 import Employee from "@/models/Employee";
+import Enrollment from "@/models/Enrollment";
 import Student from "@/models/Student";
 
 export const runtime = "nodejs";
@@ -35,6 +49,13 @@ const updateSchema = z.object({
 
 type Params = { params: Promise<{ id: string }> };
 
+function parseDateInput(value: string | undefined | null): Date | null {
+  const text = String(value ?? "").trim();
+  if (!text) return null;
+  const date = new Date(text);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
 export async function GET(_request: Request, { params }: Params) {
   try {
     await requirePermission("courses.manage");
@@ -43,10 +64,15 @@ export async function GET(_request: Request, { params }: Params) {
     const batch = await Batch.findById(id).lean();
     if (!batch) return NextResponse.json({ error: "Batch not found." }, { status: 404 });
 
-    const names = [String(batch.name || "").trim(), String(batch.code || "").trim()].filter(Boolean);
+    const membership = batchMembershipFilter(batch);
     const [studentCount, sampleStudents] = await Promise.all([
-      Student.countDocuments({ batch: { $in: names } }).catch(() => 0),
-      Student.find({ batch: { $in: names } }).select("fullName studentName stCode studentNumber courseName status batch").sort({ fullName: 1 }).limit(50).lean().catch(() => []),
+      countBatchStudents(batch).catch(() => 0),
+      Student.find(membership)
+        .select("fullName studentName stCode studentNumber courseName status batch")
+        .sort({ fullName: 1 })
+        .limit(50)
+        .lean()
+        .catch(() => []),
     ]);
 
     return NextResponse.json({
@@ -69,12 +95,12 @@ export async function GET(_request: Request, { params }: Params) {
         active: batch.active !== false,
         students: studentCount,
       },
-      students: (sampleStudents as Array<Record<string, unknown>>).map((s) => ({
-        id: String(s._id),
-        name: String(s.fullName || s.studentName || ""),
-        stCode: String(s.stCode || s.studentNumber || ""),
-        courseName: String(s.courseName || ""),
-        status: String(s.status || ""),
+      students: (sampleStudents as Array<Record<string, unknown>>).map((student) => ({
+        id: String(student._id),
+        name: String(student.fullName || student.studentName || ""),
+        stCode: String(student.stCode || student.studentNumber || ""),
+        courseName: String(student.courseName || ""),
+        status: String(student.status || ""),
       })),
     });
   } catch (error) {
@@ -92,7 +118,7 @@ export async function PATCH(request: Request, { params }: Params) {
     const { id } = await params;
     const body = await request.json().catch(() => ({}));
     const parsed = updateSchema.safeParse(body);
-    if (!parsed.success) return NextResponse.json({ error: "Invalid batch data.", issues: parsed.error.flatten() }, { status: 400 });
+    if (!parsed.success) return NextResponse.json({ error: "Invalid batch data.", code: "INVALID_INPUT", issues: parsed.error.flatten() }, { status: 400 });
     await connectToDatabase();
 
     const batch = await Batch.findById(id);
@@ -108,25 +134,61 @@ export async function PATCH(request: Request, { params }: Params) {
     }
     if (data.room !== undefined) batch.room = data.room;
     if (data.notes !== undefined) batch.notes = data.notes;
+
     if (data.schedule !== undefined) {
-      const normalizedSlots = data.schedule.map((s) => ({ ...s, room: s.room || "", note: s.note || "", workArea: s.workArea || "", series: s.series || "" }));
-      const slotKeys = normalizedSlots
-        .filter((s) => s.day && s.startTime && s.workArea)
-        .map((s) => `${s.day.trim().toLowerCase()}__${s.startTime.trim().toLowerCase()}__${s.workArea.trim().toLowerCase()}`);
-      const dup = slotKeys.find((k, i) => slotKeys.indexOf(k) !== i);
-      if (dup) return NextResponse.json({ error: "Duplicate slot selection in batch schedule." }, { status: 400 });
-      if (slotKeys.length) {
-        const others = await Batch.find({ _id: { $ne: batch._id }, active: { $ne: false }, status: { $ne: "CANCELLED" } }).select("code name schedule").lean();
-        for (const other of others) {
-          for (const s of (Array.isArray(other.schedule) ? other.schedule : []) as Array<Record<string, unknown>>) {
-            const k = `${String(s.day||"").trim().toLowerCase()}__${String(s.startTime||"").trim().toLowerCase()}__${String(s.workArea||"").trim().toLowerCase()}`;
-            if (slotKeys.includes(k) && String(s.workArea||"").trim()) {
-              return NextResponse.json({ error: `Slot already occupied (${String(s.day||"")} ${String(s.startTime||"")} ${String(s.workArea||"")}) by ${String(other.code||"")}.` }, { status: 409 });
-            }
-          }
-        }
+      const normalizedSlots = data.schedule.map((slot) => ({
+        ...slot,
+        room: slot.room || "",
+        note: slot.note || "",
+        workArea: slot.workArea || "",
+        series: (slot.series || "").toUpperCase(),
+      }));
+      const internalKeys = normalizedSlots
+        .filter((slot) => slot.day && slot.startTime && slot.workArea)
+        .map((slot) => slotConflictKey(slot.day, slot.startTime, slot.workArea));
+      if (internalKeys.length !== new Set(internalKeys).size) {
+        return NextResponse.json({ error: "Duplicate slot selection in batch schedule.", code: "DUPLICATE_SLOT" }, { status: 400 });
       }
+
+      await pruneOrphanedSlotLocks();
+
+      const nextFacultyId = data.facultyId !== undefined
+        ? (data.facultyId.trim() || "")
+        : (batch.facultyId ? String(batch.facultyId) : "");
+      const { slotConflicts, facultyConflicts } = await findBatchScheduleConflicts({
+        schedule: normalizedSlots,
+        excludeId: String(batch._id),
+        facultyId: nextFacultyId,
+      });
+
+      if (slotConflicts.length) {
+        const first = slotConflicts[0];
+        return NextResponse.json(
+          {
+            ok: false,
+            error: `Slot already occupied (${first.day} ${first.startTime} ${first.workArea}) by batch ${first.batchCode}.`,
+            code: "SLOT_OCCUPIED",
+            conflicts: slotConflicts.map((conflict) => ({ type: "slot", ...conflict })),
+          },
+          { status: 409 }
+        );
+      }
+      if (facultyConflicts.length) {
+        const first = facultyConflicts[0];
+        return NextResponse.json(
+          {
+            ok: false,
+            error: `Faculty is already scheduled at ${first.day} ${first.startTime} with batch ${first.batchCode}.`,
+            code: "FACULTY_BUSY",
+            conflicts: facultyConflicts.map((conflict) => ({ type: "faculty", ...conflict })),
+          },
+          { status: 409 }
+        );
+      }
+
       batch.schedule = normalizedSlots as never;
+      batch.series = seriesCodesOf(normalizedSlots) as never;
+      batch.slotKeys = slotKeysOf(normalizedSlots) as never;
     }
     if (data.active !== undefined) batch.active = data.active;
 
@@ -138,7 +200,7 @@ export async function PATCH(request: Request, { params }: Params) {
         batch.courseName = "";
       } else {
         const course = await Course.findOne({ code }).select("_id code name").lean();
-        if (!course) return NextResponse.json({ error: "Selected course was not found." }, { status: 400 });
+        if (!course) return NextResponse.json({ error: "Selected course was not found.", code: "COURSE_NOT_FOUND" }, { status: 400 });
         batch.courseId = course._id as never;
         batch.courseCode = String(course.code);
         batch.courseName = String(course.name || "");
@@ -146,23 +208,32 @@ export async function PATCH(request: Request, { params }: Params) {
     }
 
     if (data.facultyId !== undefined) {
-      const fid = data.facultyId.trim();
-      if (!fid) {
+      const facultyId = data.facultyId.trim();
+      if (!facultyId) {
         batch.facultyId = undefined as never;
         batch.facultyName = "";
       } else {
-        const emp = await Employee.findById(fid).select("_id fullName").lean();
-        if (!emp) return NextResponse.json({ error: "Selected faculty was not found." }, { status: 400 });
-        batch.facultyId = emp._id as never;
-        batch.facultyName = String((emp as { fullName?: string }).fullName || "");
+        if (!mongoose.isValidObjectId(facultyId)) {
+          return NextResponse.json({ error: "Selected faculty id is invalid.", code: "FACULTY_INVALID" }, { status: 400 });
+        }
+        const employee = await Employee.findById(facultyId).select("_id fullName").lean();
+        if (!employee) return NextResponse.json({ error: "Selected faculty was not found.", code: "FACULTY_NOT_FOUND" }, { status: 400 });
+        batch.facultyId = employee._id as never;
+        batch.facultyName = String((employee as { fullName?: string }).fullName || "");
       }
     }
 
-    const startDate = data.startDate !== undefined ? (data.startDate ? new Date(data.startDate) : null) : batch.startDate;
-    const endDate = data.endDate !== undefined ? (data.endDate ? new Date(data.endDate) : null) : batch.endDate;
-    if (startDate && endDate && endDate < startDate) return NextResponse.json({ error: "End date cannot be before start date." }, { status: 400 });
+    const startDate = data.startDate !== undefined ? parseDateInput(data.startDate) : batch.startDate;
+    const endDate = data.endDate !== undefined ? parseDateInput(data.endDate) : batch.endDate;
+    if (startDate && endDate && endDate < startDate) {
+      return NextResponse.json({ error: "End date cannot be before start date.", code: "INVALID_DATES" }, { status: 400 });
+    }
     if (data.startDate !== undefined) batch.startDate = startDate as never;
     if (data.endDate !== undefined) batch.endDate = endDate as never;
+
+    // Keep the legacy identifiers populated so old unique indexes stay valid.
+    if (!String(batch.batchCode || "").trim()) batch.batchCode = String(batch.code || "").toUpperCase();
+    if (!String(batch.branchId || "").trim()) batch.branchId = "ISLAMPUR";
 
     batch.updatedBy = actor.id as never;
     await batch.save();
@@ -171,13 +242,15 @@ export async function PATCH(request: Request, { params }: Params) {
     const message = error instanceof Error ? error.message : "";
     if (message === "UNAUTHENTICATED") return NextResponse.json({ error: "Authentication required." }, { status: 401 });
     if (message === "FORBIDDEN") return NextResponse.json({ error: "Permission denied." }, { status: 403 });
-    const anyErr = error as { code?: number; keyPattern?: Record<string, unknown> };
-    if (anyErr?.code === 11000) {
-      const field = Object.keys(anyErr.keyPattern || {})[0] || "field";
-      return NextResponse.json({ error: `Duplicate value: ${field} already exists.` }, { status: 409 });
+    if (isDuplicateKeyError(error)) {
+      const fields = duplicateKeyFields(error);
+      return NextResponse.json(
+        { ok: false, error: `Duplicate value: ${fields.join(", ") || "unique field"} already exists.`, code: "DUPLICATE_KEY", conflicts: fields.map((field) => ({ type: "duplicate", field })) },
+        { status: 409 }
+      );
     }
     console.error("[batches/update]", message, error);
-    return NextResponse.json({ error: message || "Unable to update batch." }, { status: 500 });
+    return NextResponse.json({ ok: false, error: message || "Unable to update batch.", code: "BATCH_UPDATE_FAILED" }, { status: 500 });
   }
 }
 
@@ -185,21 +258,108 @@ export async function DELETE(_request: Request, { params }: Params) {
   try {
     const actor = await requirePermission("courses.manage");
     const { id } = await params;
+    if (!mongoose.isValidObjectId(id)) return NextResponse.json({ error: "Batch not found." }, { status: 404 });
     await connectToDatabase();
-    const batch = await Batch.findById(id).select("_id name code status active").lean();
-    if (!batch) return NextResponse.json({ error: "Batch not found." }, { status: 404 });
-    // Soft-archive only (no data loss). Do not remove student/enrollment/fee/attendance records.
-    await Batch.updateOne({ _id: id }, { $set: { active: false, status: "CANCELLED", updatedBy: actor.id } });
-    try {
-      const { default: AuditLog } = await import("@/models/AuditLog");
-      await AuditLog.create({ actorId: actor.id, action: "ARCHIVE", entityType: "Batch", entityId: String(batch._id), summary: `Archived batch ${batch.code} (${batch.name})`, previousValues: { status: batch.status, active: batch.active }, newValues: { status: "CANCELLED", active: false } });
-    } catch { /* audit log is best-effort */ }
-    return NextResponse.json({ ok: true, archived: true, message: "Batch archived. Student, fee, and enrollment data were not deleted." });
+
+    const batchDocument = await Batch.findById(id);
+    if (!batchDocument) return NextResponse.json({ error: "Batch not found." }, { status: 404 });
+    const batch = batchDocument.toObject() as unknown as BatchLike;
+    const codes = batchCodesOf(batch);
+
+    // 1. Collect affected students + enrollments for the audit snapshot.
+    const membership = batchMembershipFilter(batch);
+    const [students, enrollments] = await Promise.all([
+      Student.find(membership)
+        .select("_id fullName studentName stCode studentNumber batch batchCode batchId batchIds batchCodes")
+        .lean(),
+      Enrollment.find({ batchId: batchDocument._id })
+        .select("_id studentId courseNameSnapshot batchId batchNameSnapshot")
+        .lean()
+        .catch(() => []),
+    ]);
+
+    const snapshot = {
+      batchCode: String(batchDocument.code || ""),
+      batchName: String(batchDocument.name || ""),
+      courseCode: String(batchDocument.courseCode || ""),
+      courseName: String(batchDocument.courseName || ""),
+      series: Array.isArray(batchDocument.series) ? batchDocument.series : [],
+      schedule: Array.isArray(batchDocument.schedule) ? batchDocument.schedule : [],
+      facultyId: batchDocument.facultyId ? String(batchDocument.facultyId) : "",
+      facultyName: String(batchDocument.facultyName || ""),
+      capacity: Number(batchDocument.capacity || 0),
+      status: String(batchDocument.status || ""),
+      affectedStudentCount: students.length,
+      affectedStudentIds: students.map((student) => String(student._id)),
+      deletedAt: new Date().toISOString(),
+      deletedBy: actor.id,
+    };
+
+    // 2. Backup first (fail-closed): a JSON file plus an additive audit log.
+    await writeDeletionBackup({
+      area: "batch-delete",
+      requestedBy: actor.id,
+      filters: { batchId: id, codes },
+      documents: {
+        batches: [batch],
+        students: students as Array<Record<string, unknown>>,
+        enrollments: enrollments as Array<Record<string, unknown>>,
+      },
+    });
+
+    await AuditLog.create({
+      actorId: actor.id,
+      actorName: String((actor as { name?: string }).name || ""),
+      actorRole: String((actor as { role?: string }).role || ""),
+      action: "DELETE",
+      entityType: "Batch",
+      entityId: String(batchDocument._id),
+      summary: `Deleted batch ${snapshot.batchCode} (${snapshot.batchName}); detached ${students.length} student(s). Student/fee/history data preserved.`,
+      previousValues: snapshot,
+      newValues: null,
+      reason: "Batch deleted from Batches & Timetable screen",
+    }).catch((error) => {
+      console.error("[batches/delete] audit snapshot failed", error instanceof Error ? error.message : error);
+    });
+
+    // 3. Detach students from this batch only (other batches stay intact).
+    const removal = await removeStudentsFromSpecificBatch({
+      batch,
+      studentIds: students.map((student) => String(student._id)),
+      actorId: actor.id,
+    });
+
+    // 4. Release the timetable reservations. Only rows for this batch are removed.
+    await Batch.db.collection("batchslotlocks").deleteMany({
+      $or: [
+        { batchId: batchDocument._id },
+        ...(codes.length ? [{ batchCode: { $in: codes } }] : []),
+      ],
+    }).catch(() => null);
+
+    // 5. Hard-delete the batch document itself so it never shows in registers,
+    //    dropdowns, search, timetable or student rosters again.
+    await Batch.findByIdAndDelete(batchDocument._id);
+
+    // 6. Sweep any legacy reservation rows that no longer point at a live
+    //    batch (including ones from this batch that lacked a batchId).
+    const prunedLocks = await pruneOrphanedSlotLocks().catch(() => 0);
+
+    return NextResponse.json({
+      ok: true,
+      deleted: true,
+      batchCode: snapshot.batchCode,
+      releasedSeries: snapshot.series,
+      detachedStudents: removal.removed,
+      affectedStudentCount: students.length,
+      prunedLocks,
+      message: `Batch ${snapshot.batchCode} deleted. ${removal.removed} student(s) detached; their fees, payments, attendance and movement history are untouched.`,
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
     if (message === "UNAUTHENTICATED") return NextResponse.json({ error: "Authentication required." }, { status: 401 });
     if (message === "FORBIDDEN") return NextResponse.json({ error: "Permission denied." }, { status: 403 });
-    console.error("[batches/archive]", message);
-    return NextResponse.json({ error: "Unable to archive batch." }, { status: 500 });
+    console.error("[batches/delete]", message, error);
+    return NextResponse.json({ ok: false, error: message || "Unable to delete batch.", code: "BATCH_DELETE_FAILED" }, { status: 500 });
   }
 }

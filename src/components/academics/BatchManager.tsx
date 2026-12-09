@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
 import WeeklyTimetableGrid, { selectionKey } from "@/components/academics/WeeklyTimetableGrid";
 import type { SlotColumn } from "@/lib/timetable";
 
@@ -25,7 +25,6 @@ const blank = (): FormState => ({ code: "", name: "", courseCode: "", facultyId:
 const emptySlot = (): Slot => ({ day: "Monday", startTime: "09:00", endTime: "10:00", room: "", note: "", workArea: "", series: "" });
 
 export default function BatchManager({ initialBatches, courses, faculty }: { initialBatches: BatchRow[]; courses: CourseOption[]; faculty: FacultyOption[] }) {
-  const router = useRouter();
   const [batches, setBatches] = useState<BatchRow[]>(initialBatches);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -40,6 +39,15 @@ export default function BatchManager({ initialBatches, courses, faculty }: { ini
   const [occupiedLoading, setOccupiedLoading] = useState(false);
 
   useEffect(() => { setBatches(initialBatches); }, [initialBatches]);
+
+  // Lock background scrolling while the batch form is open. Only the modal body
+  // scrolls; the header and the Save/Cancel footer stay pinned.
+  useEffect(() => {
+    if (!open) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = previous; };
+  }, [open]);
 
   async function loadOccupied(excludeId?: string | null) {
     setOccupiedLoading(true);
@@ -85,7 +93,6 @@ export default function BatchManager({ initialBatches, courses, faculty }: { ini
     const res = await fetch("/api/batches?includeArchived=1", { cache: "no-store" });
     const data = await res.json().catch(() => ({})) as { items?: BatchRow[] };
     if (res.ok && Array.isArray(data.items)) setBatches(data.items);
-    router.refresh();
   }
 
   async function save() {
@@ -104,7 +111,7 @@ export default function BatchManager({ initialBatches, courses, faculty }: { ini
         body: JSON.stringify(payload),
       });
       const raw = await res.text();
-      let data: { ok?: boolean; error?: string; issues?: unknown } = {};
+      let data: { ok?: boolean; error?: string; issues?: unknown; code?: string; conflicts?: Array<Record<string, unknown>>; id?: string } = {};
       try { data = JSON.parse(raw) as typeof data; } catch { /* non-json response */ }
       if (!res.ok || !data.ok) {
         const detail = data.issues ? ` (${JSON.stringify(data.issues)})` : "";
@@ -112,18 +119,30 @@ export default function BatchManager({ initialBatches, courses, faculty }: { ini
         throw new Error(msg + detail);
       }
       setOpen(false);
-      setMessage(editing ? "Batch updated." : "Batch created.");
+      setMessage(editing ? "Batch updated." : `Batch created as ${String((data as { code?: string }).code || "auto code")}.`);
       await refresh();
     } catch (e) { setMessage(e instanceof Error ? e.message : "BATCH_SAVE_FAILED"); }
     finally { setBusy(false); }
   }
 
-  async function archive(b: BatchRow) {
-    if (!window.confirm(`Archive batch ${b.code}? This will NOT delete student/enrollment records. The batch will be marked cancelled/archived.`)) return;
+  async function removeBatch(b: BatchRow) {
+    const series = (b.schedule || []).map((s) => s.series).filter(Boolean);
+    const detail = [
+      `Delete batch ${b.code} — ${b.name}?`,
+      "",
+      `• ${b.students} student(s) will be detached from THIS batch only (fees, payments, attendance and movement history are kept).`,
+      `• ${b.schedule?.length || 0} timetable slot(s)${series.length ? ` (${[...new Set(series)].join(", ")})` : ""} will be released.`,
+      "• The batch itself is permanently removed.",
+      "",
+      "A backup + audit snapshot is written before anything changes.",
+    ].join("\n");
+    if (!window.confirm(detail)) return;
+    setBusy(true);
     const res = await fetch(`/api/batches/${b.id}`, { method: "DELETE" });
-    const data = await res.json().catch(() => ({})) as { ok?: boolean; error?: string };
-    if (!res.ok || !data.ok) { setMessage(data.error || "Could not archive batch."); return; }
-    setMessage(`${b.code} archived. Historical data preserved.`);
+    const data = await res.json().catch(() => ({})) as { ok?: boolean; error?: string; message?: string };
+    setBusy(false);
+    if (!res.ok || !data.ok) { setMessage(data.error || "Could not delete batch."); return; }
+    setMessage(data.message || `${b.code} deleted. Student/fee data preserved.`);
     await refresh();
   }
 
@@ -158,7 +177,7 @@ export default function BatchManager({ initialBatches, courses, faculty }: { ini
       <div className="erp-card-head">
         <div>
           <h2>Batches & Timetable</h2>
-          <p>Manage batches, assign course/faculty, and plan weekly schedule slots. Archiving is safe (no student/enrollment data deleted).</p>
+          <p>Manage batches, assign course/faculty, and plan weekly schedule slots. Deleting a batch detaches its students from that batch only — fees, payments, attendance and history are kept.</p>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <button type="button" className={tab === "batches" ? "primary-action" : "secondary-action"} onClick={() => setTab("batches")}>Batches</button>
@@ -192,10 +211,10 @@ export default function BatchManager({ initialBatches, courses, faculty }: { ini
             <td className="tabular-nums">{b.students}</td>
             <td><span className={`status-pill ${b.status === "ACTIVE" ? "ok" : b.status === "PLANNED" ? "warn" : "bad"}`}>{b.status}</span></td>
             <td><div className="id-row-action">
-              <a className="table-link" href={`/dashboard/batches/${b.id}`}>Open</a>
+              <Link className="table-link" href={`/dashboard/batches/${b.id}`}>Open</Link>
               <button type="button" className="table-link" onClick={() => setDetail(b)}>View</button>
               <button type="button" className="table-link" onClick={() => openEdit(b)}>Edit</button>
-              {b.active && b.status !== "CANCELLED" && <button type="button" className="table-link" onClick={() => void archive(b)}>Delete</button>}
+              <button type="button" className="table-link" disabled={busy} onClick={() => void removeBatch(b)}>Delete</button>
             </div></td>
           </tr>)}</tbody>
         </table></div>
@@ -229,8 +248,9 @@ export default function BatchManager({ initialBatches, courses, faculty }: { ini
       <div className="form-actions" style={{ marginTop: 12 }}><button type="button" className="secondary-action" onClick={() => { setDetail(null); openEdit(detail); }}>Edit batch</button><button type="button" className="secondary-action" onClick={() => setDetail(null)}>Close</button></div>
     </div></div>}
 
-    {open && <div className="id-modal-backdrop"><div className="id-modal" style={{ maxWidth: 1100, width: "min(96vw, 1100px)" }}>
-      <div className="erp-card-head"><div><h3>{editing ? "Edit batch" : "Create batch"}</h3><p>Batch master data is saved safely. No student records are deleted/overwritten.</p></div><button type="button" className="id-modal-close" onClick={() => setOpen(false)}>×</button></div>
+    {open && <div className="id-modal-backdrop"><div className="id-modal batch-form-modal" style={{ maxWidth: 1100, width: "min(96vw, 1100px)" }}>
+      <div className="erp-card-head batch-form-head"><div><h3>{editing ? "Edit batch" : "Create batch"}</h3><p>Batch master data is saved safely. No student records are deleted/overwritten. New batches start with 0 students.</p></div><button type="button" className="id-modal-close" onClick={() => setOpen(false)}>×</button></div>
+      <div className="batch-form-body">
       <div className="student-form-grid">
         <label>Batch code<input value={form.code} disabled={Boolean(editing)} onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })} placeholder="Auto if blank (e.g. DCA-APR-26-A)" /></label>
         <label>Batch name<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Batch name" /></label>
@@ -278,7 +298,8 @@ export default function BatchManager({ initialBatches, courses, faculty }: { ini
       </div>
 
       {message && <p className="form-error">{message}</p>}
-      <div className="form-actions"><button type="button" className="primary-action" disabled={busy} onClick={() => void save()}>{busy ? "Saving..." : "Save batch"}</button><button type="button" className="secondary-action" onClick={() => setOpen(false)}>Cancel</button></div>
+      </div>
+      <div className="form-actions batch-form-actions"><button type="button" className="primary-action" disabled={busy} onClick={() => void save()}>{busy ? "Saving..." : "Save batch"}</button><button type="button" className="secondary-action" onClick={() => setOpen(false)}>Cancel</button></div>
     </div></div>}
   </section>;
 }

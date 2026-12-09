@@ -3,7 +3,7 @@ import { connectToDatabase } from "@/lib/db";
 import Batch from "@/models/Batch";
 import Course from "@/models/Course";
 import Employee from "@/models/Employee";
-import Student from "@/models/Student";
+import { type BatchLike, countBatchStudentsForMany } from "@/lib/academics/student-batches";
 import BatchManager, { type BatchRow } from "@/components/academics/BatchManager";
 
 export const dynamic = "force-dynamic";
@@ -18,30 +18,9 @@ export default async function Page() {
     Employee.find({ status: { $ne: "ARCHIVED" } }).select("fullName status").sort({ fullName: 1 }).limit(500).lean().catch(() => []),
   ]);
 
-  const batchIds = batches.map((b) => b._id);
-  const names = batches.map((b) => String(b.name || "").trim()).filter(Boolean);
-  const codes = batches.map((b) => String(b.code || "").trim()).filter(Boolean);
-  const [studentCounts, enrollmentCounts] = await Promise.all([
-    Student.aggregate([
-      { $match: { $or: [{ batch: { $in: [...new Set([...names, ...codes])] } }, { batchCode: { $in: [...new Set([...names, ...codes])] } }, { batchCodes: { $in: [...new Set([...names, ...codes])] } }, { batchIds: { $in: batchIds } }] } },
-      { $project: { keys: { $setUnion: [
-        { $cond: [{ $isArray: "$batchCodes" }, "$batchCodes", []] },
-        { $cond: [{ $gt: [{ $strLenCP: { $ifNull: ["$batch", ""] } }, 0] }, ["$batch"], []] },
-        { $cond: [{ $gt: [{ $strLenCP: { $ifNull: ["$batchCode", ""] } }, 0] }, ["$batchCode"], []] }
-      ] } } },
-      { $unwind: "$keys" },
-      { $group: { _id: "$keys", count: { $sum: 1 } } }
-    ]).catch(() => []),
-    Batch.db.collection("enrollments").aggregate([{ $match: { batchId: { $in: batchIds } } }, { $group: { _id: "$batchId", count: { $sum: 1 } } }]).toArray().catch(() => []),
-  ]);
-  const byName = new Map<string, number>();
-  for (const row of studentCounts as Array<{ _id: string; count: number }>) byName.set(String(row._id), Number(row.count || 0));
-  const byId = new Map<string, number>();
-  for (const row of enrollmentCounts as Array<{ _id: unknown; count: number }>) byId.set(String(row._id), Number(row.count || 0));
+  const counts = await countBatchStudentsForMany(batches as unknown as BatchLike[]);
 
   const initialBatches: BatchRow[] = batches.map((b) => {
-    const nameKey = String(b.name || "").trim();
-    const codeKey = String(b.code || "").trim();
     return {
       id: String(b._id),
       code: String(b.code || ""),
@@ -58,7 +37,7 @@ export default async function Page() {
       notes: String(b.notes || ""),
       schedule: Array.isArray(b.schedule) ? (b.schedule as unknown as Array<Record<string, unknown>>).map((s) => ({ day: String(s.day || ""), startTime: String(s.startTime || ""), endTime: String(s.endTime || ""), room: String(s.room || ""), note: String(s.note || ""), workArea: String(s.workArea || ""), series: String(s.series || "") })) : [],
       active: b.active !== false,
-      students: byId.get(String(b._id)) ?? byName.get(nameKey) ?? byName.get(codeKey) ?? 0,
+      students: counts.get(String(b._id)) ?? 0,
     };
   });
 

@@ -1169,6 +1169,85 @@ input {
 .student-form-grid .form-full {
   grid-column: 1/-1;
 }
+
+/* Batch create/edit modal: header and footer stay pinned, only the body scrolls. */
+.id-modal.batch-form-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  max-height: 92vh;
+  overflow: hidden;
+}
+.batch-form-modal .batch-form-head {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 18px 20px 12px;
+  border-bottom: 1px solid var(--line);
+  background: #fff;
+}
+.batch-form-modal .batch-form-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 20px;
+  scrollbar-width: thin;
+  scrollbar-color: #b9c3d4 transparent;
+}
+.batch-form-modal .batch-form-body::-webkit-scrollbar {
+  width: 10px;
+}
+.batch-form-modal .batch-form-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+.batch-form-modal .batch-form-body::-webkit-scrollbar-thumb {
+  background: #c3ccdb;
+  border-radius: 999px;
+  border: 2px solid #fff;
+}
+.batch-form-modal .batch-form-body::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+.batch-form-modal .batch-form-actions {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--line);
+  background: #fff;
+}
+
+/* Selected batch summary shown under the Student Registry batch picker. */
+.batch-detail-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px 28px;
+  margin-top: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f7f9fc;
+}
+.batch-detail-strip > div {
+  display: grid;
+  gap: 3px;
+  min-width: 120px;
+}
+.batch-detail-strip .batch-detail-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.batch-detail-strip b {
+  font-size: 12px;
+  color: var(--ink);
+}
+.muted-text {
+  color: var(--muted);
+  font-size: 12px;
+}
 .form-actions {
   display: flex;
   justify-content: flex-end;

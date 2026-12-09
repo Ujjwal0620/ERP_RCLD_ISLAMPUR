@@ -4,11 +4,27 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { formatDate, formatINR } from "@/lib/format";
+import { formatBatchOptionLabel } from "@/lib/academics/batch-option";
 import type { IdCardStudent } from "@/lib/id-card-engine";
 import IdCardModalButton from "@/components/id-card/IdCardModalButton";
 import RegistrationPrintButton from "@/components/students/RegistrationPrintButton";
 
-type BatchOption = { id: string; batchCode: string; name: string; courseCode: string; courseName: string; remaining: number | null; available: boolean; status: string };
+type BatchOption = {
+  id: string;
+  batchCode: string;
+  name: string;
+  courseCode: string;
+  courseName: string;
+  courseDisplay?: string;
+  series?: string[];
+  timingSummary?: string;
+  facultyDisplay?: string;
+  capacity?: number;
+  assignedCount?: number;
+  remaining: number | null;
+  available: boolean;
+  status: string;
+};
 
 export type StudentDirectoryRow = {
   id: string;
@@ -16,6 +32,7 @@ export type StudentDirectoryRow = {
   codes: string[];
   cleanName: string;
   course: string;
+  batchCode: string;
   formNo: string;
   admissionDate: Date | string | null;
   primaryPhone: string;
@@ -122,12 +139,24 @@ export default function StudentsDirectoryTable({
 
   const selectedRows = useMemo(() => current.filter((r) => selected.has(r.id)), [current, selected]);
   const selectedCourses = useMemo(() => [...new Set(selectedRows.map((r) => String(r.course || "").trim().toUpperCase()).filter(Boolean))], [selectedRows]);
-  // Multi-batch: allow assigning students who are already in other batches.
-  // Backend rejects if any selected student is already in the chosen target batch.
-  const canAssign = selected.size > 0;
+  // Single-batch rule: only students without a live batch can be assigned here.
+  // A student already in a batch must be moved with Shift Batch instead.
+  const liveBatchCodes = useMemo(
+    () => new Set(batches.map((b) => String(b.batchCode || "").trim().toUpperCase()).filter(Boolean)),
+    [batches],
+  );
+  const assignedSelected = useMemo(
+    () => selectedRows.filter((r) => {
+      const code = String(r.batchCode || "").trim().toUpperCase();
+      return Boolean(code) && (liveBatchCodes.size > 0 ? liveBatchCodes.has(code) : true);
+    }),
+    [selectedRows, liveBatchCodes],
+  );
+  const canAssign = selected.size > 0 && assignedSelected.length === 0;
   const compatibleBatches = useMemo(() => {
     const course = selectedCourses[0] || "";
-    // Show all active/planned batches (including full ones) so user can see the batch they created.
+    // Show all active/planned batches (including full ones) so the user can see
+    // the batch they created. Same-course batches are listed first.
     const scored = batches.map((b) => {
       const bCode = String(b.courseCode || "").trim().toUpperCase();
       const bName = String(b.courseName || "").trim().toUpperCase();
@@ -137,19 +166,50 @@ export default function StudentsDirectoryTable({
     scored.sort((a, b2) => (Number(b2.match) - Number(a.match)) || (Number(b2.b.available) - Number(a.b.available)));
     return scored.map((x) => ({ ...x.b, __courseMatch: x.match } as BatchOption & { __courseMatch: boolean }));
   }, [batches, selectedCourses]);
+  const selectedBatch = useMemo(
+    () => compatibleBatches.find((b) => b.id === selectedBatchId) || null,
+    [compatibleBatches, selectedBatchId],
+  );
+  const assignedBatchCodes = useMemo(
+    () => [...new Set(assignedSelected.map((r) => String(r.batchCode || "").trim().toUpperCase()).filter(Boolean))],
+    [assignedSelected],
+  );
 
   async function assignSelected() {
     if (!selectedBatchId || selected.size === 0) return;
     setAssignBusy(true); setError(""); setNotice("");
     try {
+      const target = compatibleBatches.find((b) => b.id === selectedBatchId);
+      const targetLabel = target ? (target.batchCode || target.name || "batch") : "batch";
       const response = await fetch("/api/students/bulk-assign-batch", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ batchId: selectedBatchId, studentIds: [...selected] }),
       });
-      const data = await response.json().catch(() => ({})) as { ok?: boolean; error?: string; assigned?: number; batchName?: string };
-      if (!response.ok || !data.ok) throw new Error(data.error || "ASSIGN_FAILED");
-      setNotice(`${data.assigned || 0} student(s) assigned to ${data.batchName || "batch"}.`);
+      const data = await response.json().catch(() => ({})) as {
+        ok?: boolean;
+        error?: string;
+        code?: string;
+        assigned?: number;
+        skipped?: number;
+        batchCode?: string;
+        batchName?: string;
+        note?: string;
+        conflicts?: Array<{ stCode?: string; currentBatchCode?: string }>;
+      };
+      if (!response.ok || !data.ok) {
+        if (data.code === "ALREADY_ASSIGNED" && Array.isArray(data.conflicts) && data.conflicts.length) {
+          const first = data.conflicts[0];
+          const current = first.currentBatchCode || "another batch";
+          throw new Error(
+            `Already assigned to ${current}. Use Shift Batch to move the student instead of adding them to a second batch.`,
+          );
+        }
+        throw new Error(data.error || "ASSIGN_FAILED");
+      }
+      setNotice(data.note
+        ? `${data.assigned || 0} student(s) added to ${data.batchCode || data.batchName || targetLabel}; ${data.skipped || 0} already there.`
+        : `${data.assigned || 0} student(s) assigned to ${data.batchCode || data.batchName || targetLabel}.`);
       setSelected(new Set());
       setSelectedBatchId("");
       router.refresh();
@@ -194,7 +254,7 @@ export default function StudentsDirectoryTable({
             <div>
               <h3 style={{ margin: 0 }}>Assign selected students to batch</h3>
               <p style={{ margin: "4px 0 0" }}>
-                Students from any course can be assigned to any batch. All active/planned batches are shown. If a batch is missing, click Refresh batches.
+                Students from any course can be assigned to any batch. A student can only belong to one batch — use Shift Batch to move someone already assigned. If a batch is missing, click Refresh batches.
               </p>
             </div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
@@ -204,7 +264,7 @@ export default function StudentsDirectoryTable({
                   const match = (b as BatchOption & { __courseMatch?: boolean }).__courseMatch !== false;
                   return (
                   <option key={b.id} value={b.id}>
-                    {match ? "" : "[Different course] "}{b.batchCode} — {b.courseCode || "No course"} ({b.name}){b.remaining === null ? "" : ` · ${b.remaining} seats left`}
+                    {formatBatchOptionLabel(b, { otherCourse: !match })}
                   </option>
                   );
                 })}
@@ -215,6 +275,45 @@ export default function StudentsDirectoryTable({
               </button>
             </div>
           </div>
+          {assignedSelected.length > 0 && (
+            <p className="form-error" style={{ margin: "8px 0 0" }}>
+              {assignedSelected.length === 1
+                ? `1 selected student is already in batch${assignedBatchCodes.length ? ` ${assignedBatchCodes.join(", ")}` : ""}.`
+                : `${assignedSelected.length} selected students are already in other batches${assignedBatchCodes.length ? ` (${assignedBatchCodes.join(", ")})` : ""}.`}
+              {" "}Use Shift Batch to move them.
+            </p>
+          )}
+          {selectedBatch && (
+            <div className="batch-detail-strip">
+              <div>
+                <span className="batch-detail-label">Batch</span>
+                <b>
+                  {selectedBatch.batchCode || "Batch"}
+                  {selectedBatch.name ? ` · ${selectedBatch.name}` : ""}
+                  {selectedBatch.series && selectedBatch.series.length ? ` (${selectedBatch.series.join(", ")})` : ""}
+                </b>
+              </div>
+              <div>
+                <span className="batch-detail-label">Course</span>
+                <b>{selectedBatch.courseDisplay || selectedBatch.courseCode || selectedBatch.courseName || "No course"}</b>
+              </div>
+              <div>
+                <span className="batch-detail-label">Timing</span>
+                <b>{selectedBatch.timingSummary || "Timing not set"}</b>
+              </div>
+              <div>
+                <span className="batch-detail-label">Faculty</span>
+                <b>{selectedBatch.facultyDisplay || "Unassigned"}</b>
+              </div>
+              <div>
+                <span className="batch-detail-label">Seats</span>
+                <b>
+                  {typeof selectedBatch.assignedCount === "number" ? `${selectedBatch.assignedCount} enrolled · ` : ""}
+                  {selectedBatch.remaining === null || selectedBatch.remaining === undefined ? "No seat limit" : `${selectedBatch.remaining} seats left`}
+                </b>
+              </div>
+            </div>
+          )}
         </div>
       )}
       <div className="student-table-wrap">
@@ -232,6 +331,7 @@ export default function StudentsDirectoryTable({
               <th>Photo</th>
               <th>Student</th>
               <th>Course</th>
+              <th>Batch</th>
               <th>D_O_A</th>
               <th>Phone</th>
               <th>Total fees paid</th>
@@ -282,6 +382,13 @@ export default function StudentsDirectoryTable({
                   <span className="course-pill">
                     {student.course || "—"}
                   </span>
+                </td>
+                <td>
+                  {student.batchCode ? (
+                    <span className="code-badge">{student.batchCode}</span>
+                  ) : (
+                    <span className="muted-text">Unassigned</span>
+                  )}
                 </td>
                 <td className="tabular-nums">
                   {formatDate(student.admissionDate as Date | null)}

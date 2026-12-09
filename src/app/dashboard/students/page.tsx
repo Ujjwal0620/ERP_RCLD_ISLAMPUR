@@ -15,6 +15,8 @@ import StudentsDirectoryTable from "@/components/students/StudentsDirectoryTable
 import Student from "@/models/Student";
 import StudentIdentifier from "@/models/StudentIdentifier";
 import Enrollment from "@/models/Enrollment";
+import Batch from "@/models/Batch";
+import mongoose from "mongoose";
 
 export const dynamic = "force-dynamic";
 
@@ -275,6 +277,32 @@ export default async function StudentsPage({
     codesByStudent.set(key, list);
   });
 
+  // Resolve each student's single batch code from the authoritative batch id.
+  const batchIdByStudent = new Map<string, string>();
+  const batchIdsToLoad: string[] = [];
+  for (const item of plainStudents) {
+    const direct = String(item.batchId ?? "").trim();
+    const fromArray = Array.isArray(item.batchIds)
+      ? (item.batchIds as unknown[]).map(String).find((id) => mongoose.isValidObjectId(id))
+      : undefined;
+    const resolved = mongoose.isValidObjectId(direct) ? direct : fromArray || "";
+    if (resolved) {
+      batchIdByStudent.set(String(item._id), resolved);
+      batchIdsToLoad.push(resolved);
+    }
+  }
+  const batchRows = batchIdsToLoad.length
+    ? await Batch.find({ _id: { $in: [...new Set(batchIdsToLoad)] } })
+        .select("_id code batchCode")
+        .lean()
+    : [];
+  const codeByBatchId = new Map(
+    batchRows.map((batch) => [
+      String(batch._id),
+      String(batch.code || batch.batchCode || "").trim().toUpperCase(),
+    ]),
+  );
+
   const rows = students.map((student, index) => {
     const raw = plainStudents[index];
     const identifierCodes = codesByStudent.get(student.id) ?? [];
@@ -302,6 +330,9 @@ export default async function StudentsPage({
           "Name not recorded",
       ),
       course: student.course || String(raw?.courseName || raw?.course || ""),
+      batchCode:
+        codeByBatchId.get(batchIdByStudent.get(student.id) || "") ||
+        String(raw?.batchCode || "").trim().toUpperCase(),
       admissionDate: (raw?.admissionDate || raw?.dateOfAdmission || null) as
         | string
         | Date

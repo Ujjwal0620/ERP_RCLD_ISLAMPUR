@@ -2,9 +2,20 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { connectToDatabase } from "@/lib/db";
 import { requirePermission } from "@/lib/auth";
+import {
+  addStudentsToBatch,
+  batchCodeOf,
+  type BatchLike,
+  countBatchStudentsForMany,
+} from "@/lib/academics/student-batches";
+import {
+  batchOptionCourseDisplay,
+  batchOptionFacultyDisplay,
+  batchOptionSchedule,
+  batchOptionSeries,
+  batchOptionTimingSummary,
+} from "@/lib/academics/batch-option";
 import Batch from "@/models/Batch";
-import Student from "@/models/Student";
-import Enrollment from "@/models/Enrollment";
 
 export const runtime = "nodejs";
 
@@ -18,54 +29,57 @@ export async function GET() {
     await requirePermission("courses.manage");
     await connectToDatabase();
     const batches = await Batch.find({ active: { $ne: false } })
-      .select("code name courseCode courseName capacity status startDate endDate schedule facultyName")
-      .sort({ status: 1, createdAt: -1 }).lean();
+      .select("code batchCode name courseCode courseName capacity status startDate endDate schedule facultyName series")
+      .sort({ status: 1, createdAt: -1 })
+      .limit(500)
+      .lean();
 
-    const namesCodes = batches.flatMap((b) => [String(b.name || "").trim(), String(b.code || "").trim()]).filter(Boolean);
-    const batchIds = batches.map((b) => b._id);
-    const [studentCounts, enrollmentCounts] = await Promise.all([
-      Student.aggregate([
-        { $match: { $or: [{ batch: { $in: [...new Set(namesCodes)] } }, { batchCode: { $in: [...new Set(namesCodes)] } }, { batchCodes: { $in: [...new Set(namesCodes)] } }, { batchIds: { $in: batchIds } }] } },
-        { $project: { keys: { $setUnion: [
-          { $cond: [{ $isArray: "$batchCodes" }, "$batchCodes", []] },
-          { $cond: [{ $gt: [{ $strLenCP: { $ifNull: ["$batch", ""] } }, 0] }, ["$batch"], []] },
-          { $cond: [{ $gt: [{ $strLenCP: { $ifNull: ["$batchCode", ""] } }, 0] }, ["$batchCode"], []] }
-        ] } } },
-        { $unwind: "$keys" },
-        { $group: { _id: "$keys", count: { $sum: 1 } } }
-      ]).catch(() => []),
-      Batch.db.collection("enrollments").aggregate([{ $match: { batchId: { $in: batchIds } } }, { $group: { _id: "$batchId", count: { $sum: 1 } } }]).toArray().catch(() => []),
-    ]);
-    const byName = new Map<string, number>();
-    for (const r of studentCounts as Array<{ _id: string; count: number }>) byName.set(String(r._id), Number(r.count || 0));
-    const byId = new Map<string, number>();
-    for (const r of enrollmentCounts as Array<{ _id: unknown; count: number }>) byId.set(String(r._id), Number(r.count || 0));
+    // Only batches that can receive students are offered. Counts are exact
+    // single-batch counts (ObjectId link, legacy code fallback).
+    const liveBatches = batches.filter((batch) => {
+      const status = String(batch.status || "").toUpperCase();
+      return status === "PLANNED" || status === "ACTIVE" || status === "";
+    });
 
-    const items = batches
-      .filter((b) => {
-        const status = String(b.status || "").toUpperCase();
-        return status === "PLANNED" || status === "ACTIVE" || status === "" ;
-      })
-      .map((b) => {
-      const nameKey = String(b.name || "").trim();
-      const codeKey = String(b.code || "").trim();
-      const assignedCount = Math.max(byId.get(String(b._id)) ?? 0, byName.get(nameKey) ?? 0, byName.get(codeKey) ?? 0);
-      const capacity = Number(b.capacity || 0);
+    const counts = await countBatchStudentsForMany(liveBatches as unknown as BatchLike[]);
+
+    const items = liveBatches.map((batch) => {
+      const capacity = Number(batch.capacity || 0);
+      const assignedCount = counts.get(String(batch._id)) ?? 0;
       const remaining = capacity > 0 ? Math.max(0, capacity - assignedCount) : null;
-      const status = String(b.status || "PLANNED").toUpperCase();
+      const status = String(batch.status || "PLANNED").toUpperCase();
+      const series = batchOptionSeries(batch as never);
+      const schedule = batchOptionSchedule(batch as never).map((slot) => ({
+        day: String(slot.day || ""),
+        time: String(slot.startTime || ""),
+        startTime: String(slot.startTime || ""),
+        endTime: String(slot.endTime || ""),
+        slot: String(slot.workArea || ""),
+        series: String(slot.series || ""),
+        facultyId: String(slot.facultyId || ""),
+        facultyName: String(slot.facultyName || ""),
+      }));
       return {
-        id: String(b._id),
-        batchCode: String(b.code || ""),
-        name: String(b.name || ""),
-        courseCode: String(b.courseCode || ""),
-        courseName: String(b.courseName || ""),
+        id: String(batch._id),
+        batchCode: batchCodeOf(batch as BatchLike),
+        name: String(batch.name || ""),
+        courseCode: String(batch.courseCode || ""),
+        courseName: String(batch.courseName || ""),
+        courseDisplay: batchOptionCourseDisplay(batch as never),
+        series,
+        schedules: schedule,
+        schedule: Array.isArray(batch.schedule) ? batch.schedule : [],
+        facultyName: String(batch.facultyName || ""),
+        facultyDisplay: batchOptionFacultyDisplay(batch as never),
+        timingSummary: batchOptionTimingSummary(batch as never),
         capacity,
         assignedCount,
         remaining,
-        available: (status === "PLANNED" || status === "ACTIVE" || status === "") && (remaining === null || remaining > 0),
         status,
+        available: (status === "PLANNED" || status === "ACTIVE" || status === "") && (remaining === null || remaining > 0),
       };
     });
+
     return NextResponse.json({ items });
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
@@ -87,57 +101,37 @@ export async function POST(request: Request) {
 
     const batch = await Batch.findById(parsed.data.batchId).lean();
     if (!batch) return NextResponse.json({ error: "Batch not found." }, { status: 404 });
-    if (!["PLANNED", "ACTIVE"].includes(String(batch.status))) return NextResponse.json({ error: "Only Draft/Planned or Active batches can receive students." }, { status: 409 });
-
-    const students = await Student.find({ _id: { $in: parsed.data.studentIds } }).select("_id batch courseCode courseName course currentCourse fullName studentName").lean();
-    if (students.length !== parsed.data.studentIds.length) return NextResponse.json({ error: "Some selected students were not found." }, { status: 404 });
-
-    // Multi-batch support (additive): allow assignment to an additional batch,
-    // but reject if student is already in THIS same batch.
-    const batchName = String(batch.name || batch.code || "").trim();
-    const batchCode = String(batch.code || "").trim();
-    const alreadyInThisBatch = students.filter((s) => {
-      const r = s as Record<string, unknown>;
-      const legacy = String(r.batch || "").trim();
-      const codes = Array.isArray(r.batchCodes) ? (r.batchCodes as unknown[]).map(String) : [];
-      const ids = Array.isArray(r.batchIds) ? (r.batchIds as unknown[]).map(String) : [];
-      return legacy === batchName || legacy === batchCode || codes.includes(batchCode) || codes.includes(batchName) || ids.includes(String(batch._id));
-    });
-    if (alreadyInThisBatch.length) return NextResponse.json({ error: `${alreadyInThisBatch.length} selected student(s) are already assigned to this batch.` }, { status: 409 });
-
-    // Course restriction intentionally removed: any student can be assigned to any batch (per admin decision).
-    // (We still keep batch existence/capacity/same-batch duplicate checks.)
-
-    // capacity check using same logic as GET
-    const namesCodes = [String(batch.name || "").trim(), String(batch.code || "").trim()].filter(Boolean);
-    const [countByName, countByEnrollment] = await Promise.all([
-      Student.countDocuments({ $or: [{ batch: { $in: namesCodes } }, { batchCode: { $in: namesCodes } }, { batchCodes: { $in: namesCodes } }, { batchIds: batch._id }] }).catch(() => 0),
-      Batch.db.collection("enrollments").countDocuments({ batchId: batch._id }).catch(() => 0),
-    ]);
-    const currentCount = Math.max(Number(countByName || 0), Number(countByEnrollment || 0));
-    const capacity = Number(batch.capacity || 0);
-    if (capacity > 0 && currentCount + students.length > capacity) {
-      return NextResponse.json({ error: `Not enough seats. Remaining: ${Math.max(0, capacity - currentCount)}.` }, { status: 409 });
+    if (!["PLANNED", "ACTIVE"].includes(String(batch.status))) {
+      return NextResponse.json({ error: "Only Planned or Active batches can receive students.", code: "BATCH_NOT_OPEN" }, { status: 409 });
     }
 
-    // Multi-batch additive assignment:
-    // - keep legacy `batch`/`batchCode` as the latest assigned batch (backward compat)
-    // - add to `batchIds`/`batchCodes` arrays without removing existing memberships
-    const result = await Student.updateMany(
-      { _id: { $in: parsed.data.studentIds } },
-      {
-        $set: { batch: batchName, batchCode, updatedBy: actor.id },
-        $addToSet: { batchIds: batch._id, batchCodes: { $each: [batchCode, batchName].filter(Boolean) } },
-      }
-    );
+    // Any-course assignment is allowed (manual admin decision). A student can
+    // belong to only ONE batch: moving them must go through Shift Batch.
+    const result = await addStudentsToBatch({
+      studentIds: parsed.data.studentIds,
+      batch,
+      actorId: actor.id,
+    });
 
-    // Sync active enrollments' batch snapshot if they exist (additive/safe)
-    await Enrollment.updateMany(
-      { studentId: { $in: parsed.data.studentIds }, status: "ACTIVE" },
-      { $set: { batchId: batch._id, batchNameSnapshot: batchName } }
-    ).catch(() => null);
+    if (!result.ok) {
+      const status = result.code === "ALREADY_ASSIGNED" || result.code === "CAPACITY" ? 409 : 404;
+      return NextResponse.json(
+        { ok: false, error: result.message, code: result.code, ...(result.details || {}) },
+        { status }
+      );
+    }
 
-    return NextResponse.json({ ok: true, assigned: result.modifiedCount, batchCode: batch.code, batchName: batch.name });
+    return NextResponse.json({
+      ok: true,
+      assigned: result.added,
+      skipped: result.skipped,
+      skippedIds: result.skippedIds,
+      remaining: result.remaining,
+      assignedCount: result.assignedCount,
+      batchCode: batchCodeOf(batch as BatchLike),
+      batchName: batch.name,
+      note: result.skipped ? `${result.skipped} student(s) were already in this batch and were skipped.` : undefined,
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
     if (message === "UNAUTHENTICATED") return NextResponse.json({ error: "Authentication required." }, { status: 401 });

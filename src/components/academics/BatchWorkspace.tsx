@@ -2,9 +2,11 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import WeeklyTimetableGrid, { selectionKey } from "@/components/academics/WeeklyTimetableGrid";
 import type { SlotColumn } from "@/lib/timetable";
 import { formatINR } from "@/lib/format";
+import { formatBatchOptionLabel } from "@/lib/academics/batch-option";
 
 type CourseOption = { code: string; name: string };
 type FacultyOption = { id: string; name: string };
@@ -18,12 +20,26 @@ type RosterRow = {
   index: number; id: string; name: string; stCode: string; formNo: string; mobile: string; course: string; status: string;
   fee: { totalFee: number; paid: number; due: number; monthlyInstallment: number; monthlyDuePrevious: number; monthlyDueCurrent: number; monthlyDueTotal: number; feeStatus: string };
 };
-type BatchOption = { id: string; batchCode: string; name: string; courseCode: string };
+type BatchOption = {
+  id: string;
+  batchCode: string;
+  name: string;
+  courseCode: string;
+  courseName?: string;
+  courseDisplay?: string;
+  series?: string[];
+  timingSummary?: string;
+  facultyDisplay?: string;
+  capacity?: number;
+  assignedCount?: number;
+  remaining?: number | null;
+};
 type AttendanceRow = { id: string; name: string; stCode: string; mobile: string; course: string; status: string; remark: string };
 
 const DAYS = ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"];
 
 export default function BatchWorkspace({ batch, courses, faculty }: { batch: BatchWorkspaceData; courses: CourseOption[]; faculty: FacultyOption[] }) {
+  const router = useRouter();
   const [data, setData] = useState(batch);
   const [roster, setRoster] = useState<RosterRow[]>([]);
   const [totals, setTotals] = useState({ totalFee: 0, paid: 0, due: 0, monthlyDue: 0 });
@@ -86,7 +102,7 @@ export default function BatchWorkspace({ batch, courses, faculty }: { batch: Bat
       try {
         const res = await fetch('/api/students/bulk-assign-batch', { cache: 'no-store' });
         const json = await res.json().catch(() => ({})) as { items?: BatchOption[] };
-        if (res.ok && Array.isArray(json.items)) setAllBatches(json.items.map((b) => ({ id: b.id, batchCode: b.batchCode, name: b.name, courseCode: b.courseCode })));
+        if (res.ok && Array.isArray(json.items)) setAllBatches(json.items);
       } catch { /* ignore */ }
     })();
   }, []);
@@ -125,12 +141,24 @@ export default function BatchWorkspace({ batch, courses, faculty }: { batch: Bat
   }
 
   async function deleteBatch() {
-    if (!window.confirm(`Delete/archive batch ${data.code}? This will NOT delete students, fees, payments, attendance, or enrollment records. The batch will be hidden/archived only.`)) return;
-    const res = await fetch(`/api/batches/${batch.id}`, { method: 'DELETE' });
+    const series = (data.schedule || []).map((s) => s.series).filter(Boolean);
+    const detail = [
+      `Delete batch ${data.code} — ${data.name}?`,
+      "",
+      `• ${roster.length} student(s) will be detached from THIS batch only (fees, payments, attendance and movement history are kept).`,
+      `• ${data.schedule?.length || 0} timetable slot(s)${series.length ? ` (${[...new Set(series)].join(", ")})` : ""} will be released.`,
+      "• The batch itself is permanently removed.",
+      "",
+      "A backup + audit snapshot is written before anything changes.",
+    ].join("\n");
+    if (!window.confirm(detail)) return;
+    setBusy(true);
+    const res = await fetch(`/api/batches/${batch.id}`, { method: "DELETE" });
     const json = await res.json().catch(() => ({})) as { ok?: boolean; error?: string; message?: string };
-    if (!res.ok || !json.ok) { setMessage(json.error || 'DELETE_FAILED'); return; }
-    setMessage(json.message || 'Batch archived. Student/fee data preserved.');
-    setData((d) => ({ ...d, status: 'CANCELLED', active: false }));
+    setBusy(false);
+    if (!res.ok || !json.ok) { setMessage(json.error || "DELETE_FAILED"); return; }
+    router.push("/dashboard/batches");
+    router.refresh();
   }
 
   async function saveCallRemark() {
@@ -188,7 +216,7 @@ export default function BatchWorkspace({ batch, courses, faculty }: { batch: Bat
           <Link href={`/dashboard/batches/${batch.id}/sheet`} className="secondary-action">Printable Batch Sheet</Link>
           <button type="button" className="secondary-action" onClick={() => setEditing((v) => !v)}>{editing ? "Close edit" : "Edit Batch"}</button>
           <button type="button" className="secondary-action" onClick={() => { void loadRoster(asOf); void loadAttendance(attDate); }}>Refresh</button>
-          {data.active && data.status !== 'CANCELLED' && <button type="button" className="secondary-action danger-action" onClick={() => void deleteBatch()}>Delete Batch</button>}
+          <button type="button" className="secondary-action danger-action" disabled={busy} onClick={() => void deleteBatch()}>Delete Batch</button>
         </div>
       </div>
       {message && <p className="toast-message">{message}</p>}
@@ -326,7 +354,7 @@ export default function BatchWorkspace({ batch, courses, faculty }: { batch: Bat
           <label>Target batch (for transfer/rejoin)
             <select value={moveToBatchId} onChange={(e) => setMoveToBatchId(e.target.value)}>
               <option value="">Select batch</option>
-              {allBatches.filter((b) => b.id !== batch.id).map((b) => <option key={b.id} value={b.id}>{b.batchCode} — {b.name} {b.courseCode ? `(${b.courseCode})` : ''}</option>)}
+              {allBatches.filter((b) => b.id !== batch.id).map((b) => <option key={b.id} value={b.id}>{formatBatchOptionLabel(b)}</option>)}
             </select>
           </label>
           <label>Remark<textarea rows={2} value={moveRemark} onChange={(e) => setMoveRemark(e.target.value)} placeholder="Reason / note" /></label>

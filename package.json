@@ -23,7 +23,8 @@
     "test:canonical-import": "tsx scripts/test-canonical-import.ts",
     "verify:exact-sync": "node scripts/verify-exact-sync.js",
     "test:fee-ledger": "tsx scripts/test-fee-ledger.ts",
-    "repair:ist-dates": "node scripts/repair-ist-dates.cjs"
+    "repair:ist-dates": "node scripts/repair-ist-dates.cjs",
+    "sync:single-batch": "node scripts/sync-single-batch-students.mjs"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",

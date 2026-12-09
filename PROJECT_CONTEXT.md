@@ -94,10 +94,10 @@ The exact route, page, model, component, library, script and environment-variabl
 > **Auto-generated inventory — do not edit this block by hand.**
 > Run `npm run context:update` after adding or removing routes, models, pages, components, scripts, or environment variables. `npm run context:check` fails when this block is stale.
 
-- **Source commit:** `621f877` (branch `main`)
-- **Generated at:** `2026-12-08T09:51:08.610Z`
+- **Source commit:** `2bc7ea7` (branch `main`)
+- **Generated at:** `2026-12-09T05:17:22.592Z`
 - **Package:** `rcld-islampur-erp@0.2.0` · Node `>=20.9.0`
-- **Source size:** 269 files / 36,903 lines under `src/`; 18 docs; 4 scripts.
+- **Source size:** 275 files / 38,747 lines under `src/`; 18 docs; 5 scripts.
 
 ### Stack (from package.json)
 
@@ -153,7 +153,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | DELETE, GET, PATCH | `/api/batches/:id` | `src/app/api/batches/[id]/route.ts` |
 | GET, POST | `/api/batches/:id/attendance` | `src/app/api/batches/[id]/attendance/route.ts` |
 | GET | `/api/batches/:id/roster` | `src/app/api/batches/[id]/roster/route.ts` |
-| DELETE, POST | `/api/batches/:id/students` | `src/app/api/batches/[id]/students/route.ts` |
+| DELETE, GET, POST | `/api/batches/:id/students` | `src/app/api/batches/[id]/students/route.ts` |
 | GET | `/api/batches/occupied` | `src/app/api/batches/occupied/route.ts` |
 | GET, POST | `/api/course-content` | `src/app/api/course-content/route.ts` |
 | DELETE, GET, PATCH | `/api/course-content/:id` | `src/app/api/course-content/[id]/route.ts` |
@@ -266,12 +266,13 @@ The exact route, page, model, component, library, script and environment-variabl
 | `/dashboard` | `src/app/dashboard/layout.tsx` |
 | `/dashboard` | `src/app/dashboard/loading.tsx` |
 
-### Mongoose Models (34)
+### Mongoose Models (35)
 
 | Model | Collection | File |
 | --- | --- | --- |
 | AuditLog | Mongoose default | `src/models/AuditLog.ts` |
 | Batch | Mongoose default | `src/models/Batch.ts` |
+| BatchCounter | batch_counters | `src/models/BatchCounter.ts` |
 | Course | Mongoose default | `src/models/Course.ts` |
 | CourseContent | Mongoose default | `src/models/CourseContent.ts` |
 | Employee | Mongoose default | `src/models/Employee.ts` |
@@ -305,10 +306,15 @@ The exact route, page, model, component, library, script and environment-variabl
 | Subject | Mongoose default | `src/models/Subject.ts` |
 | User | Mongoose default | `src/models/User.ts` |
 
-### Server Libraries & Feature Modules (41)
+### Server Libraries & Feature Modules (46)
 
 - `src/features/students/print/printStudentForm.ts`
 - `src/features/students/print/studentForPrint.ts`
+- `src/lib/academics/batch-code.ts`
+- `src/lib/academics/batch-locks.ts`
+- `src/lib/academics/batch-option.ts`
+- `src/lib/academics/batch-slots.ts`
+- `src/lib/academics/student-batches.ts`
 - `src/lib/auth.ts`
 - `src/lib/course-options.ts`
 - `src/lib/data-safety.ts`
@@ -429,16 +435,17 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/instrumentation.ts`
 - `src/middleware.ts`
 
-### Scripts (4)
+### Scripts (5)
 
 | File | NPM entry point |
 | --- | --- |
 | scripts/install-git-hooks.mjs | npm run hooks:install |
 | scripts/repair-ist-dates.cjs | npm run repair:ist-dates |
+| scripts/sync-single-batch-students.mjs | npm run sync:single-batch |
 | scripts/test-fee-ledger.ts | npm run test:fee-ledger |
 | scripts/update-project-context.mjs | npm run predev, npm run prebuild, npm run context:update, npm run context:check |
 
-### NPM Scripts (18)
+### NPM Scripts (19)
 
 | Script | Command |
 | --- | --- |
@@ -460,6 +467,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | verify:exact-sync | `node scripts/verify-exact-sync.js` |
 | test:fee-ledger | `tsx scripts/test-fee-ledger.ts` |
 | repair:ist-dates | `node scripts/repair-ist-dates.cjs` |
+| sync:single-batch | `node scripts/sync-single-batch-students.mjs` |
 
 ### Environment variables referenced in source
 
@@ -480,11 +488,12 @@ The exact route, page, model, component, library, script and environment-variabl
 - `SUPER_ADMIN_NAME`
 - `SUPER_ADMIN_PASSWORD`
 
-### Destructive / record-deleting API routes (8)
+### Destructive / record-deleting API routes (9)
 
 - `DELETE, PATCH /api/admin/fees/:id` — `src/app/api/admin/fees/[id]/route.ts`
 - `POST /api/admin/fees/bulk-delete` — `src/app/api/admin/fees/bulk-delete/route.ts`
 - `POST /api/auth/login` — `src/app/api/auth/login/route.ts`
+- `DELETE, GET, PATCH /api/batches/:id` — `src/app/api/batches/[id]/route.ts`
 - `POST /api/import/session/finalize` — `src/app/api/import/session/finalize/route.ts`
 - `GET, POST /api/students` — `src/app/api/students/route.ts`
 - `PATCH, PUT /api/students/:id` — `src/app/api/students/[id]/route.ts`

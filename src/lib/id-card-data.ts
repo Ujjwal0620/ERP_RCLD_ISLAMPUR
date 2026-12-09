@@ -103,7 +103,7 @@ export const STUDENT_LIST_FIELDS = [
   "presentAddress", "village", "ward", "wardVillage", "postOffice", "po", "policeStation", "ps", "district", "state",
   "pinCode", "pin", "pincode", "nearestLandmark", "permanentAddress", "permanentPostOffice", "permanentPoliceStation",
   "permanentDistrict", "permanentState", "permanentPin", "permanentNearestLandmark", "sameAsPresentAddress",
-  "currentCourse", "courseName", "course", "courseCode", "batch", "formNumber", "formNo", "reference", "referralName",
+  "currentCourse", "courseName", "course", "courseCode", "batch", "batchCode", "batchId", "batchIds", "batchCodes", "formNumber", "formNo", "reference", "referralName",
   "marketingEmployeeName", "admissionDate", "dateOfAdmission", "currentAdmissionDate", "dateOfBirth", "dob", "gender", "sex",
   "nationality", "aadhaarNumber", "qualifications", "qualification", "sourceQualification", "enclosures", "declarationDate",
   "declarationPlace", "fee", "totalFee", "totalPaid", "dueAmount", "feeStatus", "idCardSerial", "idNumber", "studentCode",

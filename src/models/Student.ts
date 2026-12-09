@@ -102,6 +102,9 @@ const schema = new Schema({
   currentCourse: { type: String, default: "" },
   batch: { type: String, default: "" },
   batchCode: { type: String, default: "", index: true },
+  // Single-batch alias: mirrors the one entry in `batchIds`. Kept additive so
+  // old documents (which never wrote it) remain valid.
+  batchId: { type: Schema.Types.ObjectId, ref: "Batch", default: null, index: true },
   batchIds: { type: [{ type: Schema.Types.ObjectId, ref: "Batch" }], default: [] },
   batchCodes: { type: [String], default: [] },
   fee: { type: Number, default: 0 },
@@ -168,6 +171,14 @@ schema.index({ status: 1, archived: 1, admissionDate: -1, createdAt: -1 }, { nam
 schema.index({ course: 1 });
 schema.index({ dataStatus: 1 });
 schema.index({ hasFeesMapped: 1 });
+// Additive, non-unique indexes for batch membership, directory sorting and
+// course filters. They only speed reads up; they never rewrite documents and
+// can never fail on existing duplicate values.
+schema.index({ createdAt: -1 }, { name: "student_created_recent" });
+schema.index({ status: 1, createdAt: -1 }, { name: "student_status_recent" });
+schema.index({ batchIds: 1 }, { name: "student_batch_ids" });
+schema.index({ batchCodes: 1 }, { name: "student_batch_codes" });
+schema.index({ courseCode: 1 }, { name: "student_course_code" });
 schema.index({ stCode: 1 }, { unique: true, partialFilterExpression: { $and: [{ stCode: { $type: "string" } }, { stCode: { $gt: "" } }] } });
 
 export type StudentDocument = InferSchemaType<typeof schema>;

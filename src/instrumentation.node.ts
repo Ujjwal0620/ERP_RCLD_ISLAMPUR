@@ -27,6 +27,7 @@ export async function warmUp() {
       FeeCharge,
       FeeWaiver,
       Course,
+      Batch,
       ImportConflict,
     ] = await Promise.all([
       import("@/models/Student").then((mod) => mod.default),
@@ -38,6 +39,7 @@ export async function warmUp() {
       import("@/models/FeeCharge").then((mod) => mod.default),
       import("@/models/FeeWaiver").then((mod) => mod.default),
       import("@/models/Course").then((mod) => mod.default),
+      import("@/models/Batch").then((mod) => mod.default),
       import("@/models/ImportConflict").then((mod) => mod.default),
     ]);
 
@@ -54,6 +56,7 @@ export async function warmUp() {
         FeeCharge,
         FeeWaiver,
         Course,
+        Batch,
         ImportConflict,
       ].map((model) => model.init()),
     );

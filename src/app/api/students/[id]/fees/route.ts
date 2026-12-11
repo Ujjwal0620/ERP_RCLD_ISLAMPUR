@@ -193,6 +193,24 @@ export async function GET(_request: Request, { params }: Params) {
   }
 }
 
+
+async function nextReceiptNo(): Promise<string> {
+  // Generate a unique MR number without relying on a separate counter collection.
+  // Uses IST date prefix + random suffix; collision is re-checked by unique key.
+  const now = new Date();
+  const ist = new Date(now.getTime() + (330 * 60 * 1000));
+  const y = String(ist.getUTCFullYear()).slice(-2);
+  const m = String(ist.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(ist.getUTCDate()).padStart(2, "0");
+  for (let i = 0; i < 8; i++) {
+    const suffix = Math.floor(1000 + Math.random() * 9000);
+    const candidate = `MR${y}${m}${d}${suffix}`;
+    const exists = await FeePayment.exists({ normalizedMrNo: normalizeReceiptNo(candidate) });
+    if (!exists) return candidate;
+  }
+  return `MR${Date.now()}`;
+}
+
 export async function POST(request: Request, { params }: Params) {
   try {
     const actor = await requirePermission("students.update");
@@ -202,7 +220,7 @@ export async function POST(request: Request, { params }: Params) {
     if (!student) return NextResponse.json({ ok: false, error: "STUDENT_NOT_FOUND" }, { status: 404 });
 
     const body = await request.json().catch(() => ({})) as Record<string, unknown>;
-    const action = String(body.action ?? "payment");
+    const action = String(body.action ?? (body.courseFeeTotal !== undefined || body.discount !== undefined || body.installmentCount !== undefined ? "plan" : "payment"));
     const stCode = resolveStudentFeeCode(student as unknown as Record<string, unknown> & { _id: unknown });
     const course = String(body.course || student.course || student.courseName || "");
     const masterTotal = await masterTotalForCourse(course);
@@ -255,13 +273,13 @@ export async function POST(request: Request, { params }: Params) {
       const idCardFee = Math.max(0, Number(body.idCardFee ?? plan.idCardFee ?? 0));
       const installmentCount = Math.max(0, Math.floor(Number(body.installmentCount ?? plan.installmentCount ?? rule.installmentCount)));
       const installmentAmount = Math.max(0, Number(body.installmentAmount ?? plan.installmentAmount ?? rule.installmentAmount));
-      plan.courseFeeTotal = Number.isFinite(courseFeeTotal) ? courseFeeTotal : rule.totalFee;
-      plan.discount = Number.isFinite(discount) ? discount : 0;
-      plan.admissionFee = Number.isFinite(admissionFee) ? admissionFee : 0;
-      plan.registrationFee = Number.isFinite(registrationFee) ? registrationFee : 0;
-      plan.idCardFee = Number.isFinite(idCardFee) ? idCardFee : 0;
-      plan.installmentCount = Number.isFinite(installmentCount) ? installmentCount : 0;
-      plan.installmentAmount = Number.isFinite(installmentAmount) ? installmentAmount : 0;
+      if (Number.isFinite(courseFeeTotal)) plan.courseFeeTotal = courseFeeTotal;
+      if (Number.isFinite(discount)) plan.discount = discount;
+      if (Number.isFinite(admissionFee)) plan.admissionFee = admissionFee;
+      if (Number.isFinite(registrationFee)) plan.registrationFee = registrationFee;
+      if (Number.isFinite(idCardFee)) plan.idCardFee = idCardFee;
+      if (Number.isFinite(installmentCount)) plan.installmentCount = installmentCount;
+      if (Number.isFinite(installmentAmount)) plan.installmentAmount = installmentAmount;
       plan.course = course;
       await plan.save();
       await recalculateStudentFees(student._id);
@@ -284,17 +302,18 @@ export async function POST(request: Request, { params }: Params) {
       });
       items.push(...normalizeItems(structured.items));
     }
-    const bodyAmount = Number(body.amount ?? 0);
+    const bodyAmount = Number(body.amount ?? body.amountPaid ?? body.amtPaid ?? 0);
     const totalAmount = items.length
-      ? items.reduce((sum, item) => sum + item.amount, 0)
+      ? Math.round(items.reduce((sum, item) => sum + item.amount, 0) * 100) / 100
       : Number.isFinite(bodyAmount) && bodyAmount > 0
-        ? bodyAmount
+        ? Math.round(bodyAmount * 100) / 100
         : 0;
-    const receiptNo = String(body.receiptNo ?? body.mrNo ?? "").trim();
+    let receiptNo = String(body.receiptNo ?? body.mrNo ?? "").trim();
+    if (!receiptNo) receiptNo = await nextReceiptNo();
     const normalizedMrNo = normalizeReceiptNo(receiptNo);
     const date = parseSafeDate(body.paymentDate ?? new Date());
     if (!normalizedMrNo || !totalAmount || !date.date) {
-      return NextResponse.json({ ok: false, error: "INVALID_PAYMENT" }, { status: 400 });
+      return NextResponse.json({ ok: false, error: "INVALID_PAYMENT", detail: { hasReceipt: Boolean(normalizedMrNo), totalAmount, hasDate: Boolean(date?.date) } }, { status: 400 });
     }
     if (!items.length) {
       items.push({
@@ -432,12 +451,27 @@ export async function POST(request: Request, { params }: Params) {
     if (existingPayment) {
       await FeePayment.updateOne({ _id: existingPayment._id }, { $set: paymentSet });
     } else {
-      await FeePayment.create(paymentSet);
+      try {
+        await FeePayment.create(paymentSet);
+      } catch (createErr) {
+        // Handle rare duplicate-key race by updating the existing record.
+        if (createErr && typeof createErr === "object" && "code" in createErr && (createErr as { code?: number }).code === 11000) {
+          await FeePayment.updateOne({ $or: [{ normalizedPaymentKey }, { stCode, normalizedMrNo }] }, { $set: paymentSet });
+        } else {
+          throw createErr;
+        }
+      }
     }
 
-    await recalculateStudentFees(student._id);
+    let recalcWarning = "";
+    try {
+      await recalculateStudentFees(student._id);
+    } catch (recalcError) {
+      recalcWarning = recalcError instanceof Error ? recalcError.message : "RECALC_FAILED";
+      console.error("[students/fees:recalc]", recalcWarning);
+    }
 
-    const updatedStudent = await Student.findById(student._id).select("totalFee dueAmount").lean();
+    const updatedStudent = await Student.findById(student._id).select("totalFee dueAmount totalFeesPaid feeStatus").lean();
     return NextResponse.json({
       ok: true,
       receipt: { ...paymentFields, paidMonths, transactionId, stCode, bucket },
@@ -445,12 +479,20 @@ export async function POST(request: Request, { params }: Params) {
         courseFee: items.filter((item) => item.feeBucket === "COURSE_FEE").reduce((sum, item) => sum + item.amount, 0),
         instituteExtra: items.filter((item) => item.feeBucket === "INSTITUTE_EXTRA").reduce((sum, item) => sum + item.amount, 0),
         due: Number(updatedStudent?.dueAmount ?? 0),
-        totalFee: Number(updatedStudent?.totalFee ?? 0)
-      }
+        totalFee: Number(updatedStudent?.totalFee ?? 0),
+        totalPaid: Number(updatedStudent?.totalFeesPaid ?? 0),
+        feeStatus: String(updatedStudent?.feeStatus ?? ""),
+      },
+      ...(recalcWarning ? { warning: recalcWarning } : {}),
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "FEE_SAVE_FAILED";
     const status = message === "UNAUTHENTICATED" ? 401 : message === "FORBIDDEN" ? 403 : message.includes("E11000") ? 409 : 400;
     return NextResponse.json({ ok: false, error: message }, { status });
   }
+}
+
+
+export async function PUT(request: Request, context: Params) {
+  return POST(request, context);
 }

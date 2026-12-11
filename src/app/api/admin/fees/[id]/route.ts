@@ -37,9 +37,27 @@ export async function PATCH(request: Request, context: Context) {
     const existing = await FeePayment.findById(id).lean();
     if (!existing) return NextResponse.json({ ok: false, error: "PAYMENT_NOT_FOUND" }, { status: 404 });
     const set: Record<string, unknown> = {};
-    if (body.amountPaid !== undefined) set.amountPaid = Number(body.amountPaid);
+    if (body.amountPaid !== undefined) {
+      const amount = Number(body.amountPaid);
+      if (!Number.isFinite(amount) || amount <= 0) return NextResponse.json({ ok: false, error: "INVALID_AMOUNT" }, { status: 400 });
+      set.amountPaid = amount;
+    }
     if (body.mrNo !== undefined) set.mrNo = String(body.mrNo).trim().replace(/\.0+$/, "");
     if (body.course !== undefined) set.course = String(body.course).trim();
+    if (body.paymentMode !== undefined || body.paymentMethod !== undefined) {
+      const mode = String(body.paymentMode ?? body.paymentMethod ?? "").trim().toUpperCase();
+      if (mode) set.paymentMode = mode === "ONLINE" ? "ONLINE" : "CASH";
+    }
+    if (body.referenceNumber !== undefined || body.transactionId !== undefined || body.utr !== undefined) {
+      const ref = String(body.referenceNumber ?? body.transactionId ?? body.utr ?? "").trim();
+      set.referenceNumber = ref;
+      set.transactionId = ref;
+    }
+    if (body.note !== undefined) set.note = String(body.note ?? "");
+    if (body.installmentMonth !== undefined) set.installmentMonth = String(body.installmentMonth ?? "");
+    if (body.paidMonths !== undefined && Array.isArray(body.paidMonths)) {
+      set.paidMonths = (body.paidMonths as unknown[]).map((m) => String(m)).filter((m) => /^\d{4}-\d{2}$/.test(m));
+    }
     if (body.paymentDate !== undefined) {
       const date = parseSafeDate(body.paymentDate);
       if (!date.date) return NextResponse.json({ ok: false, error: "INVALID_DATE" }, { status: 400 });
@@ -75,10 +93,9 @@ export async function PATCH(request: Request, context: Context) {
 
     if (body.amountPaid !== undefined) {
       const amount = Number(set.amountPaid);
-      if (!Number.isFinite(amount) || amount <= 0) return NextResponse.json({ ok: false, error: "INVALID_AMOUNT" }, { status: 400 });
       const oldItems = Array.isArray(existing.items) ? existing.items : [];
       const oldTotal = oldItems.reduce((sum, item) => sum + Number(item.amount ?? 0), 0);
-      if (oldTotal > 0) {
+      if (oldItems.length > 0 && oldTotal > 0) {
         let allocated = 0;
         const scaled = oldItems.map((item, index) => {
           const nextAmount = index === oldItems.length - 1
@@ -89,11 +106,17 @@ export async function PATCH(request: Request, context: Context) {
         });
         set.items = scaled;
         set.breakup = breakupFromItems(scaled);
+        set.totalAmount = amount;
+        set.amtPaid = amount;
       } else {
-        const items = [{ purpose: "Installment", type: "Installment", feeBucket: "COURSE_FEE", amount, installmentMonth: "" }];
+        const items = [{ purpose: "Installment", type: "Installment", feeBucket: "COURSE_FEE", amount, installmentMonth: String(body.installmentMonth ?? existing.installmentMonth ?? "") }];
         set.items = items;
         set.breakup = breakupFromItems(items);
         set.feeBucket = "COURSE_FEE";
+        set.totalAmount = amount;
+        set.amtPaid = amount;
+        set.installmentFee = amount;
+        set.mainFeeTotal = amount;
       }
     }
 
@@ -127,6 +150,14 @@ export async function PATCH(request: Request, context: Context) {
           entry.totalAmount = Number(set.amountPaid);
           if (Array.isArray(set.items)) entry.items = set.items;
         }
+        if (body.paymentMode !== undefined || body.paymentMethod !== undefined) entry.paymentMethod = String(set.paymentMode ?? entry.paymentMethod ?? "CASH");
+        if (body.referenceNumber !== undefined || body.transactionId !== undefined || body.utr !== undefined) {
+          entry.referenceNumber = String(set.referenceNumber ?? "");
+          entry.transactionId = String(set.transactionId ?? "");
+        }
+        if (body.note !== undefined) entry.note = String(set.note ?? "");
+        if (body.installmentMonth !== undefined) entry.installmentMonth = String(set.installmentMonth ?? "");
+        if (body.paidMonths !== undefined && Array.isArray(body.paidMonths)) entry.paidMonths = set.paidMonths;
         touched = true;
       }
       if (touched) {
@@ -141,6 +172,10 @@ export async function PATCH(request: Request, context: Context) {
     const status = message === "UNAUTHENTICATED" ? 401 : message === "FORBIDDEN" ? 403 : message.includes("E11000") ? 409 : 400;
     return NextResponse.json({ ok: false, error: message }, { status });
   }
+}
+
+export async function PUT(request: Request, context: Context) {
+  return PATCH(request, context);
 }
 
 export async function DELETE(_request: Request, context: Context) {

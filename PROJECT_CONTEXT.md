@@ -94,10 +94,10 @@ The exact route, page, model, component, library, script and environment-variabl
 > **Auto-generated inventory — do not edit this block by hand.**
 > Run `npm run context:update` after adding or removing routes, models, pages, components, scripts, or environment variables. `npm run context:check` fails when this block is stale.
 
-- **Source commit:** `6f99be0` (branch `main`)
-- **Generated at:** `2026-12-09T11:03:23.148Z`
+- **Source commit:** `bd488f0` (branch `main`)
+- **Generated at:** `2026-12-11T05:58:17.056Z`
 - **Package:** `rcld-islampur-erp@0.2.0` · Node `>=20.9.0`
-- **Source size:** 281 files / 41,581 lines under `src/`; 18 docs; 5 scripts.
+- **Source size:** 281 files / 41,674 lines under `src/`; 18 docs; 5 scripts.
 
 ### Stack (from package.json)
 
@@ -141,7 +141,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | POST | `/api/admin/audit/create-student` | `src/app/api/admin/audit/create-student/route.ts` |
 | GET, PATCH | `/api/admin/fee-settings` | `src/app/api/admin/fee-settings/route.ts` |
 | POST | `/api/admin/fees` | `src/app/api/admin/fees/route.ts` |
-| DELETE, PATCH | `/api/admin/fees/:id` | `src/app/api/admin/fees/[id]/route.ts` |
+| DELETE, PATCH, PUT | `/api/admin/fees/:id` | `src/app/api/admin/fees/[id]/route.ts` |
 | POST | `/api/admin/fees/bulk-delete` | `src/app/api/admin/fees/bulk-delete/route.ts` |
 | POST | `/api/admin/fees/receipt` | `src/app/api/admin/fees/receipt/route.ts` |
 | PATCH | `/api/admin/students/:stCode/quick-fix` | `src/app/api/admin/students/[stCode]/quick-fix/route.ts` |
@@ -150,16 +150,16 @@ The exact route, page, model, component, library, script and environment-variabl
 | POST | `/api/auth/logout` | `src/app/api/auth/logout/route.ts` |
 | GET | `/api/auth/me` | `src/app/api/auth/me/route.ts` |
 | GET, POST | `/api/batches` | `src/app/api/batches/route.ts` |
-| DELETE, GET, PATCH | `/api/batches/:id` | `src/app/api/batches/[id]/route.ts` |
+| DELETE, GET, PATCH, PUT | `/api/batches/:id` | `src/app/api/batches/[id]/route.ts` |
 | GET, POST | `/api/batches/:id/attendance` | `src/app/api/batches/[id]/attendance/route.ts` |
 | GET | `/api/batches/:id/roster` | `src/app/api/batches/[id]/roster/route.ts` |
 | DELETE, GET, POST | `/api/batches/:id/students` | `src/app/api/batches/[id]/students/route.ts` |
 | POST | `/api/batches/:id/transfer-students` | `src/app/api/batches/[id]/transfer-students/route.ts` |
 | GET | `/api/batches/occupied` | `src/app/api/batches/occupied/route.ts` |
 | GET, POST | `/api/course-content` | `src/app/api/course-content/route.ts` |
-| DELETE, GET, PATCH | `/api/course-content/:id` | `src/app/api/course-content/[id]/route.ts` |
+| DELETE, GET, PATCH, PUT | `/api/course-content/:id` | `src/app/api/course-content/[id]/route.ts` |
 | GET, POST | `/api/courses` | `src/app/api/courses/route.ts` |
-| DELETE, GET, PATCH | `/api/courses/:id` | `src/app/api/courses/[id]/route.ts` |
+| DELETE, GET, PATCH, PUT | `/api/courses/:id` | `src/app/api/courses/[id]/route.ts` |
 | GET | `/api/dashboard` | `src/app/api/dashboard/route.ts` |
 | GET | `/api/dashboard/audit/export` | `src/app/api/dashboard/audit/export/route.ts` |
 | GET | `/api/dashboard/daily-report` | `src/app/api/dashboard/daily-report/route.ts` |
@@ -196,7 +196,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | PATCH, PUT | `/api/students/:id` | `src/app/api/students/[id]/route.ts` |
 | GET, POST | `/api/students/:id/contact-log` | `src/app/api/students/[id]/contact-log/route.ts` |
 | GET, POST | `/api/students/:id/fee-ledger` | `src/app/api/students/[id]/fee-ledger/route.ts` |
-| GET, POST | `/api/students/:id/fees` | `src/app/api/students/[id]/fees/route.ts` |
+| GET, POST, PUT | `/api/students/:id/fees` | `src/app/api/students/[id]/fees/route.ts` |
 | POST | `/api/students/:id/icard-number` | `src/app/api/students/[id]/icard-number/route.ts` |
 | GET, POST | `/api/students/:id/movement` | `src/app/api/students/[id]/movement/route.ts` |
 | POST | `/api/students/:id/photo` | `src/app/api/students/[id]/photo/route.ts` |
@@ -209,7 +209,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | GET | `/api/students/import/progress` | `src/app/api/students/import/progress/route.ts` |
 | GET | `/api/students/photo/:registrationNo` | `src/app/api/students/photo/[registrationNo]/route.ts` |
 | GET, POST | `/api/subjects` | `src/app/api/subjects/route.ts` |
-| DELETE, GET, PATCH | `/api/subjects/:id` | `src/app/api/subjects/[id]/route.ts` |
+| DELETE, GET, PATCH, PUT | `/api/subjects/:id` | `src/app/api/subjects/[id]/route.ts` |
 | POST | `/api/uploads/student-photo` | `src/app/api/uploads/student-photo/route.ts` |
 
 ### App Pages (42)
@@ -496,10 +496,10 @@ The exact route, page, model, component, library, script and environment-variabl
 
 ### Destructive / record-deleting API routes (9)
 
-- `DELETE, PATCH /api/admin/fees/:id` — `src/app/api/admin/fees/[id]/route.ts`
+- `DELETE, PATCH, PUT /api/admin/fees/:id` — `src/app/api/admin/fees/[id]/route.ts`
 - `POST /api/admin/fees/bulk-delete` — `src/app/api/admin/fees/bulk-delete/route.ts`
 - `POST /api/auth/login` — `src/app/api/auth/login/route.ts`
-- `DELETE, GET, PATCH /api/batches/:id` — `src/app/api/batches/[id]/route.ts`
+- `DELETE, GET, PATCH, PUT /api/batches/:id` — `src/app/api/batches/[id]/route.ts`
 - `POST /api/import/session/finalize` — `src/app/api/import/session/finalize/route.ts`
 - `GET, POST /api/students` — `src/app/api/students/route.ts`
 - `PATCH, PUT /api/students/:id` — `src/app/api/students/[id]/route.ts`

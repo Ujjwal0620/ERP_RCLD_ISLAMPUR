@@ -124,6 +124,10 @@ export async function GET(_request: Request, { params }: Params) {
   }
 }
 
+export async function PUT(request: Request, { params }: Params) {
+  return PATCH(request, { params });
+}
+
 export async function PATCH(request: Request, { params }: Params) {
   try {
     const actor = await requirePermission("courses.manage");

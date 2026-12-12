@@ -8,6 +8,7 @@ import { STUDENT_LIST_FIELDS, normalizeStudentRecord, studentDownloadedFilter, s
 import { getCourseOptions } from "@/lib/course-options";
 import { studentIdCardSortPipeline } from "@/lib/student-sort";
 import { pickStudentWriteData } from "@/lib/student-write-data";
+import { resolveStudentReferralInput } from "@/lib/referrals/resolve-student-referral";
 import { firstStCode } from "@/lib/import/canonical";
 import Student from "@/models/Student";
 import StudentIdentifier from "@/models/StudentIdentifier";
@@ -105,6 +106,17 @@ export async function POST(request: Request) {
     if (!parsed.success) return NextResponse.json({ error: "Check the required student fields and try again.", issues: parsed.error.flatten() }, { status: 400 });
     await connectToDatabase();
     const data = pickStudentWriteData(body);
+    const referral = await resolveStudentReferralInput(body as Record<string, unknown>);
+    if (referral && "error" in referral) {
+      return NextResponse.json({ ok: false, error: referral.error }, { status: referral.status });
+    }
+    if (referral) {
+      data.referralId = referral.referralId;
+      data.referralName = referral.referralName;
+      data.marketingEmployeeId = referral.marketingEmployeeId;
+      data.marketingEmployeeName = referral.marketingEmployeeName;
+      data.reference = referral.reference;
+    }
     const normalized = String(body.identifier || body.registrationCode || data.studentNumber || "").replace(/\s+/g, "").toUpperCase();
     if (normalized) {
       // Identifiers can outlive a student deleted directly in the database.

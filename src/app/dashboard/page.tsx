@@ -9,6 +9,7 @@ import DashboardAuditClient, {
 } from "@/components/dashboard/DashboardAuditClient";
 import DailyReportPanel from "@/components/dashboard/DailyReportPanel";
 import DashboardExportPanel from "@/components/dashboard/DashboardExportPanel";
+import DashboardSynopticCard from "@/components/dashboard/DashboardSynopticCard";
 import DashboardPeriodPicker from "@/components/dashboard/DashboardPeriodPicker";
 import DashboardRangePanel, {
   type RangeAdmissionDetail,
@@ -453,6 +454,8 @@ export default async function DashboardPage({
       </div>
 
       <DashboardExportPanel />
+
+      <DashboardSynopticCard />
 
       <DailyReportPanel />
 

@@ -2,7 +2,7 @@ export const STUDENT_STRING_FIELDS = [
   "fullName", "studentName", "applicantName", "fatherName", "fatherOrHusbandName", "motherName",
   "nationality", "gender", "sex", "aadhaarNumber", "photoUrl", "signatureUrl",
   "classRollNumber", "registrationNoHo", "aecCode", "formNo", "formNumber", "reference",
-  "referralName", "marketingEmployeeName", "studentMobile", "phone", "mobileNumber",
+  "referralId", "referralName", "marketingEmployeeId", "marketingEmployeeName", "studentMobile", "phone", "mobileNumber",
   "guardianContactNumber", "altPhone", "whatsappNumber", "whatsapp", "email",
   "address", "sourceAddressRaw", "presentAddress", "village", "ward", "wardVillage",
   "postOffice", "po", "policeStation", "ps", "district", "state", "pin", "pincode", "pinCode",

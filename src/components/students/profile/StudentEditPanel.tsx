@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { LoaderCircle, Save } from "lucide-react";
 import { normalizeEnclosures } from "@/features/students/print/studentForPrint";
@@ -26,10 +26,13 @@ type Props = {
 
 const isoDate = (value: unknown) => istDateKey(value);
 
+type ReferralOption = { id: string; name: string; marketingEmployeeName: string; status?: string };
+
 export default function StudentEditPanel({ studentId, student, enrollment = null, photoUrl = "", photoVersion = 0 }: Props) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [referrals, setReferrals] = useState<ReferralOption[]>([]);
   const [form, setForm] = useState<FormValues>({
     ...student,
     applicantName: text(student.applicantName || student.fullName),
@@ -46,6 +49,26 @@ export default function StudentEditPanel({ studentId, student, enrollment = null
     enclosures: normalizeEnclosures(student.enclosures)
   });
   const setField: SetField = (key, value) => setForm(current => ({ ...current, [key]: value }));
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await fetch("/api/referrals?activeOnly=1", { cache: "no-store" });
+        const data = (await res.json().catch(() => ({}))) as { ok?: boolean; items?: ReferralOption[] };
+        if (res.ok && data.ok && Array.isArray(data.items)) {
+          const items = data.items;
+          const currentId = String((student as Record<string, unknown>).referralId || "");
+          const currentName = String((student as Record<string, unknown>).referralName || (student as Record<string, unknown>).reference || "");
+          if (currentId && !items.some((r) => r.id === currentId) && currentName) {
+            items.unshift({ id: currentId, name: currentName, marketingEmployeeName: String((student as Record<string, unknown>).marketingEmployeeName || ""), status: "Inactive" });
+          }
+          setReferrals(items);
+        }
+      } catch {
+        // manual reference remains available
+      }
+    })();
+  }, [student]);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -85,7 +108,7 @@ export default function StudentEditPanel({ studentId, student, enrollment = null
     <div className="form-section-title">Photograph</div>
     <StudentPhotoUploader studentId={studentId} name={text(form.applicantName) || "Student"} photoUrl={photoUrl} photoVersion={photoVersion} />
     <div className="form-section-title">Office / Registration Details</div>
-    <StudentIdentityRegistrationFields form={form} setField={setField} />
+    <StudentIdentityRegistrationFields form={form} setField={setField} referrals={referrals} />
     <div className="form-section-title">Applicant Details</div>
     <StudentPersonalInfoFields form={form} setField={setField} />
     <StudentAddressFields form={form} setField={setField} />

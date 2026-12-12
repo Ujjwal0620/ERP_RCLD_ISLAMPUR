@@ -1,15 +1,34 @@
-import ModuleWorkspace, { type WorkspaceConfig } from "@/components/ModuleWorkspace";
+import Link from "next/link";
 
-const config: WorkspaceConfig = {
-  eyebrow: "INSTITUTE INTELLIGENCE",
-  title: "Reports & Analytics",
-  description: "Review verified institute performance and export operational reports.",
-  notice: "The ZIP includes overview and batch report APIs. The current TypeScript project has not migrated report queries, export jobs or complete financial/attendance sources. This page intentionally does not display sample metrics.",
-  sections: [
-    { title: "Student and admission reports", description: "Analyze student lifecycle and admission activity.", items: ["Student register and course distribution", "Admission date and source analysis", "Dropout and movement history"] },
-    { title: "Academic and attendance reports", description: "Review batch operations and learning delivery.", items: ["Batch roster and timetable", "Student attendance summaries", "Employee attendance and leave"] },
-    { title: "Finance and management reports", description: "Use reconciled ledger data for management decisions.", items: ["Fee collection and outstanding dues", "Receipt, refund and expense register", "Employee and task performance"] },
-    { title: "Exports and saved views", description: "Generate reproducible reports with clear filters.", items: ["Date, course, batch and status filters", "CSV/XLSX/PDF export", "Permission-aware saved reports"] }
-  ]
-};
-export default function Page() { return <ModuleWorkspace config={config} />; }
+const reports = [
+  {
+    href: "/dashboard/reports/synoptic",
+    title: "Synoptic Target Report",
+    description: "Daily / monthly / yearly faculty-wise target vs collection sheet with office targets, reconciliation, print and Excel export.",
+    badge: "Live",
+  },
+];
+
+export default function Page() {
+  return (
+    <div style={{ display: "grid", gap: 16 }}>
+      <div>
+        <div style={{ fontSize: 12, fontWeight: 700, color: "#2563eb", letterSpacing: ".08em" }}>INSTITUTE INTELLIGENCE</div>
+        <h1 style={{ margin: "4px 0", fontSize: 30, color: "#0f172a" }}>Reports & Analytics</h1>
+        <p style={{ margin: 0, color: "#475569" }}>Live operational reports from verified ERP records.</p>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: 16 }}>
+        {reports.map((report) => (
+          <Link key={report.href} href={report.href} style={{ textDecoration: "none", background: "#fff", border: "1px solid #e2e8f0", borderRadius: 16, padding: 20, display: "block" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center" }}>
+              <h2 style={{ margin: 0, color: "#0f172a", fontSize: 20 }}>{report.title}</h2>
+              <span style={{ background: "#dcfce7", color: "#166534", fontSize: 12, fontWeight: 700, padding: "4px 10px", borderRadius: 999 }}>{report.badge}</span>
+            </div>
+            <p style={{ margin: "10px 0 0", color: "#475569", lineHeight: 1.5 }}>{report.description}</p>
+            <div style={{ marginTop: 14, color: "#b91c1c", fontWeight: 700 }}>Open report →</div>
+          </Link>
+        ))}
+      </div>
+    </div>
+  );
+}

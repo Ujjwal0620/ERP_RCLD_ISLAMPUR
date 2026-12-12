@@ -42,6 +42,7 @@ const groups = [
     { href: "/dashboard/back-office", label: "Task Assignment", icon: ListTodo },
     { href: "/dashboard/dropouts", label: "Dropouts & Movement", icon: UserMinus },
     { href: "/dashboard/reports", label: "Reports & Analytics", icon: ChartNoAxesCombined },
+    { href: "/dashboard/reports/synoptic", label: "Synoptic Target Report", icon: ChartNoAxesCombined },
     { href: "/dashboard/employees", label: "Employees", icon: UserRound },
     { href: "/dashboard/attendance", label: "Employee Attendance", icon: CalendarDays },
     { href: "/dashboard/settings", label: "Settings", icon: Settings }

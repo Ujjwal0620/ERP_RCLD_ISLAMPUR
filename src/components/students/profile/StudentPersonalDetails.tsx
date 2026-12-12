@@ -39,7 +39,9 @@ export default function StudentPersonalDetails({ student, enrollment = null }: P
       {detail("Course and course code", courseAndCode)}
       {detail("Registration No. (AEC)", value(student.regnNo, student.studentNumber, student.normalizedStCode, master.currentStCode))}
       {detail("Date", formatStudentDate(admissionDate))}
-      {detail("Reference", value(student.reference, student.referralName, student.marketingEmployeeName))}
+      {detail("Referral", value(student.referralName, student.reference))}
+      {detail("Marketing Employee", value(student.marketingEmployeeName))}
+      {detail("Reference", value(student.reference, student.referralName))}
       {detail("Form No.", value(student.formNo, student.formNumber))}
       {detail("Registration No. (HO)", value(student.registrationNoHo, student.hoRegistrationNo))}
     </div>)}

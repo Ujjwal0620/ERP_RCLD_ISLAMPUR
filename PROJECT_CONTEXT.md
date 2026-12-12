@@ -94,10 +94,10 @@ The exact route, page, model, component, library, script and environment-variabl
 > **Auto-generated inventory — do not edit this block by hand.**
 > Run `npm run context:update` after adding or removing routes, models, pages, components, scripts, or environment variables. `npm run context:check` fails when this block is stale.
 
-- **Source commit:** `bd488f0` (branch `main`)
-- **Generated at:** `2026-12-11T05:58:17.056Z`
+- **Source commit:** `9b3330f` (branch `main`)
+- **Generated at:** `2026-12-12T07:51:30.316Z`
 - **Package:** `rcld-islampur-erp@0.2.0` · Node `>=20.9.0`
-- **Source size:** 281 files / 41,674 lines under `src/`; 18 docs; 5 scripts.
+- **Source size:** 297 files / 44,855 lines under `src/`; 18 docs; 5 scripts.
 
 ### Stack (from package.json)
 
@@ -133,7 +133,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | tsx | ^4.20.6 |
 | typescript | ^5.9.3 |
 
-### API Routes (74)
+### API Routes (80)
 
 | Methods | Endpoint | File |
 | --- | --- | --- |
@@ -190,7 +190,13 @@ The exact route, page, model, component, library, script and environment-variabl
 | POST | `/api/import/session/start` | `src/app/api/import/session/start/route.ts` |
 | GET | `/api/import/session/status` | `src/app/api/import/session/status/route.ts` |
 | POST | `/api/import/students/chunk` | `src/app/api/import/students/chunk/route.ts` |
+| GET | `/api/marketing/overview` | `src/app/api/marketing/overview/route.ts` |
+| GET, POST | `/api/referrals` | `src/app/api/referrals/route.ts` |
+| DELETE, GET, PATCH, PUT | `/api/referrals/:id` | `src/app/api/referrals/[id]/route.ts` |
 | GET | `/api/reports/:report` | `src/app/api/reports/[report]/route.ts` |
+| GET | `/api/reports/synoptic` | `src/app/api/reports/synoptic/route.ts` |
+| GET | `/api/reports/synoptic/export` | `src/app/api/reports/synoptic/export/route.ts` |
+| GET, PUT | `/api/reports/synoptic/targets` | `src/app/api/reports/synoptic/targets/route.ts` |
 | GET | `/api/search/students` | `src/app/api/search/students/route.ts` |
 | GET, POST | `/api/students` | `src/app/api/students/route.ts` |
 | PATCH, PUT | `/api/students/:id` | `src/app/api/students/[id]/route.ts` |
@@ -212,7 +218,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | DELETE, GET, PATCH, PUT | `/api/subjects/:id` | `src/app/api/subjects/[id]/route.ts` |
 | POST | `/api/uploads/student-photo` | `src/app/api/uploads/student-photo/route.ts` |
 
-### App Pages (42)
+### App Pages (43)
 
 | Route | File |
 | --- | --- |
@@ -239,6 +245,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | `/dashboard/photos` | `src/app/dashboard/photos/page.tsx` |
 | `/dashboard/referrals` | `src/app/dashboard/referrals/page.tsx` |
 | `/dashboard/reports` | `src/app/dashboard/reports/page.tsx` |
+| `/dashboard/reports/synoptic` | `src/app/dashboard/reports/synoptic/page.tsx` |
 | `/dashboard/settings/id-card-templates` | `src/app/dashboard/settings/id-card-templates/page.tsx` |
 | `/dashboard/student-attendance` | `src/app/dashboard/student-attendance/page.tsx` |
 | `/dashboard/students` | `src/app/dashboard/students/page.tsx` |
@@ -267,7 +274,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | `/dashboard` | `src/app/dashboard/layout.tsx` |
 | `/dashboard` | `src/app/dashboard/loading.tsx` |
 
-### Mongoose Models (35)
+### Mongoose Models (37)
 
 | Model | Collection | File |
 | --- | --- | --- |
@@ -294,6 +301,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | ImportRow | Mongoose default | `src/models/ImportRow.ts` |
 | ImportSession | Mongoose default | `src/models/ImportSession.ts` |
 | LoginAttempt | Mongoose default | `src/models/LoginAttempt.ts` |
+| Referral | Mongoose default | `src/models/Referral.ts` |
 | Student | Mongoose default | `src/models/Student.ts` |
 | StudentAttendance | Mongoose default | `src/models/StudentAttendance.ts` |
 | StudentContactLog | Mongoose default | `src/models/StudentContactLog.ts` |
@@ -305,11 +313,13 @@ The exact route, page, model, component, library, script and environment-variabl
 | StudentMaster | Mongoose default | `src/models/StudentMaster.ts` |
 | StudentMovementLog | Mongoose default | `src/models/StudentMovementLog.ts` |
 | Subject | Mongoose default | `src/models/Subject.ts` |
+| SynopticOfficeTarget | Mongoose default | `src/models/SynopticOfficeTarget.ts` |
 | User | Mongoose default | `src/models/User.ts` |
 
-### Server Libraries & Feature Modules (49)
+### Server Libraries & Feature Modules (52)
 
 - `src/features/batches/print/printBatchSheet.ts`
+- `src/features/reports/printSynopticReport.ts`
 - `src/features/students/print/printStudentForm.ts`
 - `src/features/students/print/studentForPrint.ts`
 - `src/lib/academics/batch-code.ts`
@@ -349,7 +359,9 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/lib/import/student-import.ts`
 - `src/lib/import/workbook.ts`
 - `src/lib/ist-date.ts`
+- `src/lib/referrals/resolve-student-referral.ts`
 - `src/lib/reports/admission-payment-report.ts`
+- `src/lib/reports/synoptic-report.ts`
 - `src/lib/student-date.ts`
 - `src/lib/student-import/course-fee-rules.ts`
 - `src/lib/student-import/fee-allocation.ts`
@@ -359,7 +371,7 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/lib/student-write-data.ts`
 - `src/lib/timetable.ts`
 
-### Client / Shared Components (68)
+### Client / Shared Components (72)
 
 - `src/components/BrandLogo.tsx`
 - `src/components/GlobalQuickSearch.tsx`
@@ -383,6 +395,7 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/components/dashboard/DashboardExportPanel.tsx`
 - `src/components/dashboard/DashboardPeriodPicker.tsx`
 - `src/components/dashboard/DashboardRangePanel.tsx`
+- `src/components/dashboard/DashboardSynopticCard.tsx`
 - `src/components/dashboard/RecentAdmissionsCard.tsx`
 - `src/components/employees/EmployeeConfigModal.tsx`
 - `src/components/employees/EmployeeDirectory.tsx`
@@ -396,6 +409,9 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/components/id-card/StudentICardsClient.tsx`
 - `src/components/import/ImportCenterClient.tsx`
 - `src/components/import/PhotoManagerClient.tsx`
+- `src/components/marketing/MarketingCrmClient.tsx`
+- `src/components/referrals/ReferralDirectoryClient.tsx`
+- `src/components/reports/SynopticReportClient.tsx`
 - `src/components/students/BulkStudentImportClient.tsx`
 - `src/components/students/BulkStudentPhotoUpload.tsx`
 - `src/components/students/DropoutActions.tsx`
@@ -494,13 +510,14 @@ The exact route, page, model, component, library, script and environment-variabl
 - `SUPER_ADMIN_NAME`
 - `SUPER_ADMIN_PASSWORD`
 
-### Destructive / record-deleting API routes (9)
+### Destructive / record-deleting API routes (10)
 
 - `DELETE, PATCH, PUT /api/admin/fees/:id` — `src/app/api/admin/fees/[id]/route.ts`
 - `POST /api/admin/fees/bulk-delete` — `src/app/api/admin/fees/bulk-delete/route.ts`
 - `POST /api/auth/login` — `src/app/api/auth/login/route.ts`
 - `DELETE, GET, PATCH, PUT /api/batches/:id` — `src/app/api/batches/[id]/route.ts`
 - `POST /api/import/session/finalize` — `src/app/api/import/session/finalize/route.ts`
+- `DELETE, GET, PATCH, PUT /api/referrals/:id` — `src/app/api/referrals/[id]/route.ts`
 - `GET, POST /api/students` — `src/app/api/students/route.ts`
 - `PATCH, PUT /api/students/:id` — `src/app/api/students/[id]/route.ts`
 - `GET, POST /api/students/:id/fee-ledger` — `src/app/api/students/[id]/fee-ledger/route.ts`

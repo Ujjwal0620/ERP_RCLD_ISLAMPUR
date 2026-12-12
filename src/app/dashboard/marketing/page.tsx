@@ -1,14 +1,15 @@
-import ModuleWorkspace, { type WorkspaceConfig } from "@/components/ModuleWorkspace";
+import { redirect } from "next/navigation";
+import { requirePermission } from "@/lib/auth";
+import MarketingCrmClient from "@/components/marketing/MarketingCrmClient";
 
-const config: WorkspaceConfig = {
-  eyebrow: "GROWTH & ENQUIRIES",
-  title: "Marketing CRM",
-  description: "Track prospective students, enquiry sources, follow-ups and admission conversion.",
-  notice: "The ZIP includes a marketing relationship center. The current TypeScript project does not yet have a CRM lead model, follow-up pipeline or marketing team assignment API.",
-  sections: [
-    { title: "Enquiry pipeline", description: "Capture and qualify prospective student enquiries.", items: ["Enquiry source and contact details", "Interested course and preferred schedule", "Lead status and conversion outcome"] },
-    { title: "Follow-up management", description: "Ensure every open enquiry has an accountable next step.", items: ["Call, visit and message history", "Next follow-up date and owner", "Overdue follow-up queue"] },
-    { title: "Team performance", description: "Review enquiry activity and admission outcomes.", items: ["Employee/marketing owner assignment", "Source-wise conversion", "Period-wise enquiry reports"] }
-  ]
-};
-export default function Page() { return <ModuleWorkspace config={config} />; }
+export const dynamic = "force-dynamic";
+
+export default async function MarketingPage() {
+  try {
+    await requirePermission("students.read");
+  } catch (error) {
+    if (error instanceof Error && error.message === "UNAUTHENTICATED") redirect("/login");
+    return <div className="notice-panel"><b>Access restricted</b><p>You do not have permission to view marketing CRM.</p></div>;
+  }
+  return <MarketingCrmClient />;
+}

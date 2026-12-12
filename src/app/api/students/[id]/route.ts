@@ -6,6 +6,7 @@ import { writeDeletionBackup } from "@/lib/data-safety";
 import { recalculateStudentFees } from "@/lib/import/fee-aggregate";
 import { normalizeStudentRecord } from "@/lib/id-card-data";
 import { pickStudentWriteData } from "@/lib/student-write-data";
+import { resolveStudentReferralInput } from "@/lib/referrals/resolve-student-referral";
 import Student from "@/models/Student";
 import StudentIdentifier from "@/models/StudentIdentifier";
 import StudentMaster from "@/models/StudentMaster";
@@ -38,6 +39,8 @@ async function updateStudent(request: Request, { params }: { params: Promise<{ i
     if (!body || typeof body !== "object") return NextResponse.json({ error: "Invalid student payload." }, { status: 400 });
     const payload = body as Record<string, unknown>;
     const set: Record<string, unknown> = pickStudentWriteData(payload, { allowClear: true });
+    // Referral/marketing source (additive, validated). Applied after we know existing record.
+    // (resolved below once existing is loaded)
     if ("gender" in payload) {
       const gender = String(payload.gender || "UNSPECIFIED").toUpperCase();
       if (!["M", "F", "OTHER", "O", "UNSPECIFIED", ""].includes(gender)) return NextResponse.json({ error: "Invalid gender." }, { status: 400 });
@@ -54,6 +57,18 @@ async function updateStudent(request: Request, { params }: { params: Promise<{ i
     await connectToDatabase();
     const existing = await Student.findById(id).lean();
     if (!existing) return NextResponse.json({ error: "Student not found." }, { status: 404 });
+
+    const referral = await resolveStudentReferralInput(payload, { allowInactiveId: String((existing as Record<string, unknown>).referralId || "") });
+    if (referral && "error" in referral) {
+      return NextResponse.json({ error: referral.error }, { status: referral.status });
+    }
+    if (referral) {
+      set.referralId = referral.referralId;
+      set.referralName = referral.referralName;
+      set.marketingEmployeeId = referral.marketingEmployeeId;
+      set.marketingEmployeeName = referral.marketingEmployeeName;
+      set.reference = referral.reference;
+    }
 
     // ---- Contact columns -------------------------------------------------
     // The profile form edits `mobileNumber`; lists and prints read

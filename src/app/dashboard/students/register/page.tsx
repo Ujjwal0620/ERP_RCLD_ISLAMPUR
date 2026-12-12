@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { LoaderCircle, Printer, Save } from "lucide-react";
 import StudentIdentityRegistrationFields from "@/components/students/profile/edit-fields/StudentIdentityRegistrationFields";
@@ -19,12 +19,18 @@ import { uploadStudentPhoto } from "@/lib/student-upload";
 const today = () => istDateKey(new Date());
 const blankQualification = { examCourse: "", collegeInstitute: "", boardUniversity: "", year: "", percentage: "" };
 
+type ReferralOption = { id: string; name: string; marketingEmployeeName: string; status?: string };
+
 const initialForm: FormValues = {
   aecCode: "RCLD/ISL-001",
   courseAndCode: "",
   regnNo: "",
   admissionDateInput: today(),
   reference: "",
+  referralId: "",
+  referralName: "",
+  marketingEmployeeId: "",
+  marketingEmployeeName: "",
   formNo: "",
   registrationNoHo: "",
   applicantName: "",
@@ -74,7 +80,20 @@ export default function RegisterStudentPage() {
   const [form, setForm] = useState<FormValues>(initialForm);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [referrals, setReferrals] = useState<ReferralOption[]>([]);
   const setField: SetField = (key, value) => setForm(current => ({ ...current, [key]: value }));
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await fetch("/api/referrals?activeOnly=1", { cache: "no-store" });
+        const data = (await res.json().catch(() => ({}))) as { ok?: boolean; items?: ReferralOption[] };
+        if (res.ok && data.ok && Array.isArray(data.items)) setReferrals(data.items);
+      } catch {
+        // non-blocking; manual reference entry remains available
+      }
+    })();
+  }, []);
 
   const payload = (): FormValues => {
     const course = splitCourse(text(form.courseAndCode));
@@ -145,7 +164,7 @@ export default function RegisterStudentPage() {
 
       <section className="rcld-wysiwyg-section">
         <div className="rcld-wysiwyg-bar"><b>1</b><span>Office / Registration Details</span></div>
-        <StudentIdentityRegistrationFields form={form} setField={setField} />
+        <StudentIdentityRegistrationFields form={form} setField={setField} referrals={referrals} />
       </section>
 
       <section className="rcld-wysiwyg-section">

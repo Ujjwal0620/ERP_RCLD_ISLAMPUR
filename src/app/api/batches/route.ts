@@ -5,7 +5,7 @@ import { connectToDatabase } from "@/lib/db";
 import { requirePermission } from "@/lib/auth";
 import { duplicateKeyFields, isDuplicateKeyError, nextBatchCode } from "@/lib/academics/batch-code";
 import { pruneOrphanedSlotLocks } from "@/lib/academics/batch-locks";
-import { findBatchScheduleConflicts, resolveSlotFacultyNames, seriesCodesOf, slotConflictKey, slotKeysOf } from "@/lib/academics/batch-slots";
+import { expandScheduleSeriesPairs, findBatchScheduleConflicts, resolveSlotFacultyNames, seriesCodesOf, slotConflictKey, slotKeysOf } from "@/lib/academics/batch-slots";
 import { countBatchStudentsForMany } from "@/lib/academics/student-batches";
 import {
   batchOptionFacultyDisplay,
@@ -205,7 +205,14 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "End date cannot be before start date.", code: "INVALID_DATES" }, { status: 400 });
     }
 
-    const normalizedSlots = await resolveSlotFacultyNames(normalizeSchedule(data.schedule));
+    // Expand each selected series server-side into its full Theory+Lab pair so a
+    // batch can never be saved with only half a series. Then resolve faculty names.
+    const expandedSlots = expandScheduleSeriesPairs(normalizeSchedule(data.schedule), {
+      facultyId: facultyId ? String(facultyId) : "",
+      facultyName,
+      room: data.room,
+    });
+    const normalizedSlots = await resolveSlotFacultyNames(expandedSlots);
     const internalKeys = normalizedSlots
       .filter((slot) => slot.day && slot.startTime && slot.workArea)
       .map((slot) => slotConflictKey(slot.day, slot.startTime, slot.workArea));

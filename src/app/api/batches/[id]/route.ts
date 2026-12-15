@@ -6,6 +6,7 @@ import { requirePermission } from "@/lib/auth";
 import { duplicateKeyFields, isDuplicateKeyError } from "@/lib/academics/batch-code";
 import { pruneOrphanedSlotLocks } from "@/lib/academics/batch-locks";
 import {
+  expandScheduleSeriesPairs,
   findBatchScheduleConflicts,
   resolveSlotFacultyNames,
   seriesCodesOf,
@@ -176,13 +177,23 @@ export async function PATCH(request: Request, { params }: Params) {
       : (batch.facultyId ? String(batch.facultyId) : "");
 
     if (data.schedule !== undefined) {
-      const normalizedSlots = await resolveSlotFacultyNames(data.schedule.map((slot) => ({
-        ...slot,
-        room: slot.room || "",
-        note: slot.note || "",
-        workArea: slot.workArea || "",
-        series: (slot.series || "").toUpperCase(),
-      })));
+      // Expand each selected series server-side into its full Theory+Lab pair so a
+      // batch can never be saved with only half a series.
+      const expandedSlots = expandScheduleSeriesPairs(
+        data.schedule.map((slot) => ({
+          ...slot,
+          room: slot.room || "",
+          note: slot.note || "",
+          workArea: slot.workArea || "",
+          series: (slot.series || "").toUpperCase(),
+        })),
+        {
+          facultyId: nextFacultyId,
+          facultyName: String((batch as { facultyName?: string }).facultyName || ""),
+          room: String((batch as { room?: string }).room || ""),
+        }
+      );
+      const normalizedSlots = await resolveSlotFacultyNames(expandedSlots);
       const internalKeys = normalizedSlots
         .filter((slot) => slot.day && slot.startTime && slot.workArea)
         .map((slot) => slotConflictKey(slot.day, slot.startTime, slot.workArea));

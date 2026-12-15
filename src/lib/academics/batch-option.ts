@@ -5,6 +5,8 @@
  * Batch and Drop Back screens. No database access happens here.
  */
 
+import { getSeriesPair } from "@/lib/timetable";
+
 export type BatchScheduleSlotLike = {
   day?: unknown;
   startTime?: unknown;
@@ -168,6 +170,7 @@ function mergeRanges(ranges: Array<{ start: number; end: number }>): Array<{ sta
  */
 export function batchOptionTimingSummary(batch: BatchOptionLike): string {
   const byDay = new Map<string, Array<{ start: number; end: number }>>();
+  const byDaySlots = new Map<string, BatchScheduleSlotLike[]>();
   for (const slot of batchOptionSchedule(batch)) {
     const day = String(slot.day ?? "").trim();
     if (!day) continue;
@@ -177,6 +180,9 @@ export function batchOptionTimingSummary(batch: BatchOptionLike): string {
     const list = byDay.get(key) ?? [];
     list.push(range);
     byDay.set(key, list);
+    const slotList = byDaySlots.get(key) ?? [];
+    slotList.push(slot);
+    byDaySlots.set(key, slotList);
   }
   if (!byDay.size) return "Timing not set";
 
@@ -186,17 +192,27 @@ export function batchOptionTimingSummary(batch: BatchOptionLike): string {
     return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
   });
 
-  const grouped = new Map<string, string[]>();
+  // Build per-day range text including work-area hint when useful (T1/L1/L2).
+  const dayLabels: Array<{ day: string; text: string }> = [];
   for (const day of orderedDays) {
     const merged = mergeRanges(byDay.get(day) ?? []);
     if (!merged.length) continue;
     const rangesText = merged.map((range) => `${formatClock(range.start)}–${formatClock(range.end)}`).join(", ");
+    // Collect work areas for this day for a compact suffix like (T1+L1/L2)
+    const areas = [...new Set((byDaySlots.get(day) ?? []).map((s) => String(s.workArea ?? "").trim().toUpperCase()).filter(Boolean))];
+    const areaSuffix = areas.length ? ` (${areas.join("+")})` : "";
     const label = DAY_SHORT[day.toLowerCase()] || day.slice(0, 3);
-    const days = grouped.get(rangesText) ?? [];
-    days.push(label);
-    grouped.set(rangesText, days);
+    dayLabels.push({ day: label, text: `${rangesText}${areaSuffix}` });
   }
+  if (!dayLabels.length) return "Timing not set";
 
+  // Group same text across days.
+  const grouped = new Map<string, string[]>();
+  for (const item of dayLabels) {
+    const days = grouped.get(item.text) ?? [];
+    days.push(item.day);
+    grouped.set(item.text, days);
+  }
   return [...grouped.entries()]
     .map(([rangesText, days]) => `${days.length === 2 ? days.join(" & ") : days.join(", ")} ${rangesText}`)
     .join(", ");

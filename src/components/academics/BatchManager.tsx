@@ -6,7 +6,13 @@ import { useRouter } from "next/navigation";
 import WeeklyTimetableGrid, {
   selectionKey,
 } from "@/components/academics/WeeklyTimetableGrid";
-import type { SlotColumn } from "@/lib/timetable";
+import {
+  expandSeriesToScheduleSlots,
+  formatSeriesPairLabel,
+  getSeriesPair,
+  listSeriesPairs,
+  type SlotColumn,
+} from "@/lib/timetable";
 
 type CourseOption = { code: string; name: string };
 type FacultyOption = { id: string; name: string };
@@ -332,42 +338,50 @@ export default function BatchManager({
     }));
   }
 
-  function toggleGridSlot(sel: {
-    day: string;
-    time: string;
-    hour: number;
-    workArea: SlotColumn;
-    series: string;
-  }) {
-    const k = selectionKey(sel);
+    function toggleSeries(seriesCode: string) {
+    const code = String(seriesCode || "").trim().toUpperCase();
+    if (!code) return;
     setForm((f) => {
-      const exists = f.schedule.findIndex(
-        (s) =>
-          selectionKey({
-            day: s.day,
-            time: s.startTime,
-            workArea: s.workArea || "",
-          }) === k,
-      );
-      if (exists >= 0)
-        return { ...f, schedule: f.schedule.filter((_, i) => i !== exists) };
-      return {
-        ...f,
-        schedule: [
-          ...f.schedule,
-          {
-            day: sel.day,
-            startTime: sel.time,
-            endTime: sel.time,
-            room: f.room || "",
-            note: "",
-            workArea: sel.workArea,
-            series: sel.series,
-          },
-        ],
-      };
+      const has = f.schedule.some((s) => String(s.series || "").trim().toUpperCase() === code);
+      if (has) {
+        return { ...f, schedule: f.schedule.filter((s) => String(s.series || "").trim().toUpperCase() !== code) };
+      }
+      const pair = getSeriesPair(code);
+      if (!pair) return f;
+      const batchFacultyName = faculty.find((x) => x.id === f.facultyId)?.name || "";
+      const newSlots: Slot[] = pair.slots.map((s) => ({
+        day: s.day,
+        startTime: s.time,
+        endTime: s.time,
+        room: f.room || "",
+        note: "",
+        workArea: s.slot,
+        series: s.series,
+        facultyId: f.facultyId || "",
+        facultyName: batchFacultyName,
+      }));
+      return { ...f, schedule: [...f.schedule, ...newSlots] };
     });
   }
+
+  // Legacy cell toggle (kept for compatibility) — resolves to full series pair.
+  function toggleGridSlot(sel: { day: string; time: string; hour: number; workArea: SlotColumn; series: string }) {
+    toggleSeries(sel.series);
+  }
+
+  const selectedSeriesCodes = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const s of form.schedule) {
+      const code = String(s.series || "").trim().toUpperCase();
+      if (!code || seen.has(code)) continue;
+      // Only count series that resolve to a full pair (defensive).
+      if (!getSeriesPair(code)) continue;
+      seen.add(code);
+      out.push(code);
+    }
+    return out;
+  }, [form.schedule]);
 
   const selectedKeys = useMemo(
     () =>
@@ -382,6 +396,8 @@ export default function BatchManager({
         ),
     [form.schedule],
   );
+
+  const allSeriesOptions = useMemo(() => listSeriesPairs(), []);
 
   return (
     <section className="page-stack">
@@ -873,9 +889,21 @@ export default function BatchManager({
                   Faculty
                   <select
                     value={form.facultyId}
-                    onChange={(e) =>
-                      setForm({ ...form, facultyId: e.target.value })
-                    }
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      const nextName = faculty.find((f) => f.id === nextId)?.name || "";
+                      setForm((prev) => ({
+                        ...prev,
+                        facultyId: nextId,
+                        // Keep per-slot overrides, but sync slots that were using the
+                        // previous batch-level faculty (or were unset) to the new one.
+                        schedule: prev.schedule.map((s) => {
+                          const prevBatchName = faculty.find((f) => f.id === prev.facultyId)?.name || "";
+                          const isDefault = !s.facultyId || s.facultyId === prev.facultyId || s.facultyName === prevBatchName;
+                          return isDefault ? { ...s, facultyId: nextId, facultyName: nextName } : s;
+                        }),
+                      }));
+                    }}
                   >
                     <option value="">Unassigned</option>
                     {faculty.map((f) => (
@@ -884,6 +912,7 @@ export default function BatchManager({
                       </option>
                     ))}
                   </select>
+                  <span className="muted" style={{ fontSize: 11 }}>Applied to both Theory and Lab slots by default (per-slot override below).</span>
                 </label>
                 <label>
                   Status
@@ -958,38 +987,98 @@ export default function BatchManager({
                 <div className="erp-card-head" style={{ marginBottom: 8 }}>
                   <div>
                     <h4 style={{ margin: 0 }}>
-                      Weekly series / time slot selection
+                      Weekly series / time slot selection (Theory + Lab pair)
                     </h4>
                     <p style={{ margin: 0 }}>
-                      Click available cells to assign this batch. Occupied cells
-                      are locked (no double-booking). Selected:{" "}
-                      {form.schedule.filter((s) => s.workArea).length}
+                      Click any <b>Theory</b> or <b>Lab</b> cell to select the full series pair. The paired Lab/Theory slot is auto-selected and locked together. Occupied slots are blocked across active batches.
                     </p>
                   </div>
-                  <div
-                    style={{ display: "flex", gap: 8, alignItems: "center" }}
-                  >
-                    {occupiedLoading && (
-                      <span className="muted">Loading occupied slots…</span>
-                    )}
-                    <button
-                      type="button"
-                      className="secondary-action"
-                      onClick={addSlot}
-                    >
-                      + Add manual slot
-                    </button>
+                  <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                    {occupiedLoading && <span className="muted">Loading occupied slots…</span>}
+                    <span className="status-pill ok" style={{ whiteSpace: "nowrap" }}>
+                      {selectedSeriesCodes.length} series selected ({selectedSeriesCodes.length * 2} hourly slots: {selectedSeriesCodes.length} Theory + {selectedSeriesCodes.length} Lab)
+                    </span>
                   </div>
                 </div>
+
+                <div style={{ display: "flex", gap: 8, alignItems: "end", flexWrap: "wrap", marginBottom: 10 }}>
+                  <label style={{ minWidth: 420, flex: "1 1 420px" }}>
+                    <span className="muted" style={{ display: "block", marginBottom: 4, fontSize: 12 }}>Quick add by series (auto-selects Theory + Lab)</span>
+                    <select
+                      className="filter-select"
+                      defaultValue=""
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        if (!v) return;
+                        toggleSeries(v);
+                        e.currentTarget.value = "";
+                      }}
+                    >
+                      <option value="">Select series… (selecting adds BOTH Theory + Lab)</option>
+                      {allSeriesOptions.map((p) => {
+                        const selected = selectedSeriesCodes.includes(p.series);
+                        const occ = occupied[selectionKey({ day: p.theorySlot.day, time: p.theorySlot.time, workArea: p.theorySlot.slot })]
+                          || occupied[selectionKey({ day: p.labSlot.day, time: p.labSlot.time, workArea: p.labSlot.slot })];
+                        return (
+                          <option key={p.series} value={p.series} disabled={!!occ && !selected}>
+                            {formatSeriesPairLabel(p.series)}{occ && !selected ? ` — OCCUPIED (${occ.batchCode})` : selected ? " — selected (click to remove)" : ""}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </label>
+                  <button type="button" className="secondary-action" onClick={addSlot}>+ Add manual row</button>
+                </div>
+
                 <WeeklyTimetableGrid
                   occupied={occupied}
                   selectedKeys={selectedKeys}
+                  selectedSeries={selectedSeriesCodes}
+                  onToggleSeries={toggleSeries}
                   onToggle={toggleGridSlot}
                   title="STEP 01 — WEEKLY SERIES / TIME SLOT SELECTION"
-                  subtitle="Click an available cell to select. Occupied slots are blocked across active batches."
+                  subtitle="Click any Theory or Lab cell to select the full 2-hour pair. Occupied slots are blocked across active batches."
                 />
+
                 <div style={{ marginTop: 12 }}>
-                  <h4 style={{ margin: "0 0 8px" }}>Selected / manual slots</h4>
+                  <h4 style={{ margin: "0 0 8px" }}>Selected series (paired Theory + Lab)</h4>
+                  {selectedSeriesCodes.length ? (
+                    <div className="student-table-wrap" style={{ marginBottom: 12 }}>
+                      <table className="student-table">
+                        <thead>
+                          <tr>
+                            <th>Series</th>
+                            <th>Day</th>
+                            <th>Theory</th>
+                            <th>Lab (Auto-selected)</th>
+                            <th>Combined</th>
+                            <th></th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {selectedSeriesCodes.map((code) => {
+                            const pair = getSeriesPair(code);
+                            if (!pair) return null;
+                            return (
+                              <tr key={code}>
+                                <td><span className="code-badge">{pair.series}</span></td>
+                                <td>{pair.day}</td>
+                                <td>{pair.theorySlot.time} <span className="muted">({pair.theorySlot.slot})</span></td>
+                                <td>{pair.labSlot.time} <span className="muted">({pair.labSlot.slot})</span> <span className="status-pill ok" style={{ marginLeft: 6, fontSize: 10 }}>Auto</span></td>
+                                <td className="tabular-nums">{pair.combinedTimeRange}</td>
+                                <td><button type="button" className="table-link" onClick={() => toggleSeries(code)}>Remove</button></td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : <p className="empty-copy" style={{ marginBottom: 10 }}>No series selected. Click a grid cell or use the dropdown above.</p>}
+
+                  <h4 style={{ margin: "0 0 8px" }}>Day-wise faculty / slot rows (saved)</h4>
+                  <p className="muted" style={{ margin: "0 0 8px", fontSize: 12 }}>
+                    Each selected series saves <b>2 slot rows</b> (Theory + Lab). The batch-level faculty is applied to both by default; you can override a specific slot&apos;s faculty if needed.
+                  </p>
                   {form.schedule.length ? (
                     <div className="student-table-wrap">
                       <table className="student-table">

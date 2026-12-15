@@ -1,7 +1,13 @@
 "use client";
 
-import { useMemo } from "react";
-import { generateWeeklyGrid, SLOT_COLUMNS, WEEK_DAYS, type SlotColumn } from "@/lib/timetable";
+import { useMemo, useState } from "react";
+import {
+  generateWeeklyGrid,
+  getSeriesPair,
+  SLOT_COLUMNS,
+  WEEK_DAYS,
+  type SlotColumn,
+} from "@/lib/timetable";
 
 export type OccupiedMap = Record<string, { batchCode: string; batchName: string; status?: string }>;
 
@@ -15,17 +21,33 @@ export function selectionKey(sel: { day: string; time: string; workArea: string 
   return keyOf(sel.day, sel.time, sel.workArea);
 }
 
+/**
+ * Series-pair aware weekly timetable.
+ *
+ * - `selectedSeries` is the source of truth (one entry = one complete Theory+Lab pair).
+ * - Clicking any Theory OR Lab cell toggles the whole series pair.
+ * - Hovering any cell previews both cells of that pair.
+ * - A pair is OCCUPIED (and fully locked) if either of its cells is occupied.
+ */
 export default function WeeklyTimetableGrid({
   occupied = {},
   selectedKeys = [],
+  selectedSeries = [],
   onToggle,
+  onToggleSeries,
   readOnly = false,
   title = "WEEKLY BATCH TIMETABLE",
   subtitle = "RCLD / ISLAMPUR CENTER  |  1HR CLASSES  |  THEORY + LAB WORK AREA",
 }: {
   occupied?: OccupiedMap;
+  /** Legacy cell keys (still supported). Prefer selectedSeries. */
   selectedKeys?: string[];
+  /** Selected series codes (source of truth). Each code selects its full Theory+Lab pair. */
+  selectedSeries?: string[];
+  /** Legacy per-cell toggle. */
   onToggle?: (sel: TimetableSelection) => void;
+  /** Preferred: toggle a whole series pair by series code. */
+  onToggleSeries?: (series: string) => void;
   readOnly?: boolean;
   title?: string;
   subtitle?: string;
@@ -41,7 +63,30 @@ export default function WeeklyTimetableGrid({
     return WEEK_DAYS.map((day) => ({ day, rows: map.get(day) || [] }));
   }, [grid]);
 
-  const selected = new Set(selectedKeys);
+  const [hoverSeries, setHoverSeries] = useState<string | null>(null);
+
+  const selectedCellKeys = useMemo(() => {
+    const set = new Set<string>(selectedKeys);
+    for (const code of selectedSeries) {
+      const pair = getSeriesPair(code);
+      if (!pair) continue;
+      for (const slot of pair.slots) set.add(keyOf(slot.day, slot.time, slot.slot));
+    }
+    return set;
+  }, [selectedKeys, selectedSeries]);
+
+  const selectedSeriesSet = useMemo(
+    () => new Set(selectedSeries.map((s) => String(s || "").trim().toUpperCase()).filter(Boolean)),
+    [selectedSeries]
+  );
+
+  function handleClick(sel: TimetableSelection) {
+    if (onToggleSeries) {
+      onToggleSeries(sel.series);
+      return;
+    }
+    onToggle?.(sel);
+  }
 
   return (
     <div className="rcld-tt-wrap">
@@ -52,7 +97,7 @@ export default function WeeklyTimetableGrid({
         </div>
         <div className="rcld-tt-legend">
           <span className="rcld-tt-leg"><i className="rcld-tt-swatch avail" /> Available</span>
-          <span className="rcld-tt-leg"><i className="rcld-tt-swatch sel" /> Selected</span>
+          <span className="rcld-tt-leg"><i className="rcld-tt-swatch sel" /> Selected (Theory + Lab pair)</span>
           <span className="rcld-tt-leg"><i className="rcld-tt-swatch occ" /> Occupied</span>
         </div>
       </div>
@@ -86,27 +131,62 @@ export default function WeeklyTimetableGrid({
                   {SLOT_COLUMNS.map((col) => {
                     const series = row.slots[col];
                     const k = keyOf(day, row.time, col);
-                    const occ = occupied[k];
-                    const isSelected = selected.has(k);
+                    const selfOcc = occupied[k];
+                    const pair = getSeriesPair(series);
+                    const pairOcc = pair
+                      ? (occupied[keyOf(pair.theorySlot.day, pair.theorySlot.time, pair.theorySlot.slot)]
+                        || occupied[keyOf(pair.labSlot.day, pair.labSlot.time, pair.labSlot.slot)])
+                      : undefined;
+                    const occ = selfOcc || pairOcc;
+                    const isSelected = selectedCellKeys.has(k) || selectedSeriesSet.has(String(series).toUpperCase());
+                    const isHoverPair = !readOnly && !occ && hoverSeries === String(series).toUpperCase();
+                    const kind = col === "T1" || col === "T2" ? "theory" : "lab";
                     const cls = [
                       "rcld-tt-cell",
-                      col === "T1" || col === "T2" ? "theory" : "lab",
+                      kind,
                       occ ? "occupied" : "available",
                       isSelected ? "selected" : "",
+                      isHoverPair ? "pair-hover" : "",
                       readOnly || occ ? "readonly" : "clickable",
                     ].filter(Boolean).join(" ");
-                    const label = occ ? `${series} • ${occ.batchCode || occ.batchName || "Occupied"}` : series;
+
+                    const pairedOther = pair
+                      ? (kind === "theory" ? pair.labSlot : pair.theorySlot)
+                      : null;
+                    const title = occ
+                      ? `Occupied by ${occ.batchCode}${occ.batchName ? ` (${occ.batchName})` : ""}${pairOcc && !selfOcc ? " (paired slot locked)" : ""}`
+                      : pair
+                        ? `${series} ${kind === "theory" ? "Theory" : "Lab"} (${day} ${row.time} ${col}) — click to select full pair: Theory ${pair.theorySlot.time} (${pair.theorySlot.slot}) + Lab ${pair.labSlot.time} (${pair.labSlot.slot})`
+                        : `Select ${series} (${day} ${row.time} ${col})`;
+
                     return (
                       <td key={col} className={cls}>
                         <button
                           type="button"
                           className="rcld-tt-cell-btn"
                           disabled={readOnly || !!occ}
-                          title={occ ? `Occupied by ${occ.batchCode}${occ.batchName ? ` (${occ.batchName})` : ""}` : `Select ${series} (${day} ${row.time} ${col})`}
-                          onClick={() => onToggle?.({ day, time: row.time, hour: row.hour, workArea: col, series })}
+                          title={title}
+                          onMouseEnter={() => { if (!readOnly && !occ) setHoverSeries(String(series).toUpperCase()); }}
+                          onMouseLeave={() => setHoverSeries((cur) => (cur === String(series).toUpperCase() ? null : cur))}
+                          onFocus={() => { if (!readOnly && !occ) setHoverSeries(String(series).toUpperCase()); }}
+                          onBlur={() => setHoverSeries((cur) => (cur === String(series).toUpperCase() ? null : cur))}
+                          onClick={() => handleClick({ day, time: row.time, hour: row.hour, workArea: col, series })}
                         >
                           <span className="rcld-tt-series">{series}</span>
-                          {occ ? <span className="rcld-tt-occ">{occ.batchCode || "Occupied"}</span> : <span className="rcld-tt-free">Available</span>}
+                          {occ ? (
+                            <span className="rcld-tt-occ">{occ.batchCode || "Occupied"}</span>
+                          ) : isSelected ? (
+                            <span className={`rcld-tt-picked ${kind}`}>{kind === "theory" ? "✓ Theory" : "✓ Lab (Auto)"}</span>
+                          ) : isHoverPair ? (
+                            <span className="rcld-tt-pairhint">{kind === "theory" ? "Theory + Lab" : "Lab + Theory"}</span>
+                          ) : (
+                            <span className="rcld-tt-free">Available</span>
+                          )}
+                          {!occ && pairedOther && (isSelected || isHoverPair) ? (
+                            <span className="rcld-tt-paired-with">
+                              {kind === "theory" ? `Lab ${pairedOther.time}` : `Theory ${pairedOther.time}`}
+                            </span>
+                          ) : null}
                         </button>
                       </td>
                     );
@@ -117,7 +197,7 @@ export default function WeeklyTimetableGrid({
           </tbody>
         </table>
       </div>
-      {!readOnly && <p className="rcld-tt-hint">Click available cells to select slots. Occupied cells are locked and cannot be double-booked.</p>}
+      {!readOnly && <p className="rcld-tt-hint">Click any Theory or Lab cell to select the full series pair (Theory + Lab auto-selected together). Occupied cells are locked and cannot be double-booked.</p>}
     </div>
   );
 }

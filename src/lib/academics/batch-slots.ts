@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import Batch from "@/models/Batch";
 import Employee from "@/models/Employee";
 import { batchCodesOf, batchNamesOf } from "@/lib/academics/student-batches";
+import { getSeriesPair } from "@/lib/timetable";
 
 /**
  * Timetable/slot helpers.
@@ -220,6 +221,68 @@ export function seriesCodesOf(schedule: SlotLike[]): string[] {
  * master, so the stored schedule can never carry a stale/blank name. Unknown
  * or invalid ids are cleared (the slot then falls back to batch faculty).
  */
+
+/**
+ * Server-side enforcement: expand any slot that carries a known RCLD series code
+ * into its full Theory+Lab pair (2 hourly slots). This guarantees a batch can
+ * never be saved with only half of a paired series, even if a client sends a
+ * partial schedule. Unknown/manual series rows are preserved as-is.
+ *
+ * - Dedupes by (day,startTime,workArea,series).
+ * - Preserves an existing row's room/note/faculty when it matches a pair slot.
+ * - Fills missing faculty from the batch-level faculty.
+ */
+export function expandScheduleSeriesPairs<T extends SlotLike>(slots: T[], defaults?: { facultyId?: string; facultyName?: string; room?: string }): T[] {
+  const byKey = new Map<string, T>();
+  const keyOf = (s: SlotLike) => `${String(s.day ?? "").trim().toLowerCase()}__${String(s.startTime ?? "").trim().toLowerCase()}__${String(s.workArea ?? "").trim().toLowerCase()}__${String(s.series ?? "").trim().toUpperCase()}`;
+
+  // Index existing rows so we can preserve room/note/faculty overrides.
+  for (const slot of slots) {
+    byKey.set(keyOf(slot), { ...slot });
+  }
+
+  const out: T[] = [];
+  const seen = new Set<string>();
+
+  const push = (slot: T) => {
+    const k = keyOf(slot);
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.push(slot);
+  };
+
+  for (const slot of slots) {
+    const series = String(slot.series ?? "").trim().toUpperCase();
+    const pair = getSeriesPair(series);
+    if (!pair) {
+      // Manual/unknown row: keep as-is (normalized later).
+      push({ ...slot, series } as T);
+      continue;
+    }
+    for (const pslot of pair.slots) {
+      const k = `${pslot.day}__${pslot.time}__${pslot.slot}__${pslot.series}`.toLowerCase();
+      const existing = byKey.get(k);
+      const merged = {
+        ...(existing || {}),
+        ...(slot && !existing ? {} : {}),
+        day: pslot.day,
+        startTime: pslot.time,
+        // Keep existing endTime if meaningful, else same as start label (UI uses start label).
+        endTime: String((existing as SlotLike | undefined)?.endTime || (slot as SlotLike).endTime || pslot.time),
+        workArea: pslot.slot,
+        series: pslot.series,
+        room: String((existing as SlotLike | undefined)?.room ?? (slot as SlotLike).room ?? defaults?.room ?? "").trim(),
+        note: String((existing as SlotLike | undefined)?.note ?? (slot as SlotLike).note ?? "").trim(),
+        facultyId: String((existing as SlotLike | undefined)?.facultyId ?? (slot as SlotLike).facultyId ?? defaults?.facultyId ?? "").trim(),
+        facultyName: String((existing as SlotLike | undefined)?.facultyName ?? (slot as SlotLike).facultyName ?? defaults?.facultyName ?? "").trim(),
+      } as T;
+      // Preserve any extra fields from existing row.
+      push(merged);
+    }
+  }
+
+  return out;
+}
 export async function resolveSlotFacultyNames<T extends SlotLike>(slots: T[]): Promise<T[]> {
   const ids = [...new Set(slots.map((slot) => String(slot.facultyId ?? "").trim()).filter((id) => mongoose.isValidObjectId(id)))];
   if (!ids.length) {

@@ -94,10 +94,10 @@ The exact route, page, model, component, library, script and environment-variabl
 > **Auto-generated inventory — do not edit this block by hand.**
 > Run `npm run context:update` after adding or removing routes, models, pages, components, scripts, or environment variables. `npm run context:check` fails when this block is stale.
 
-- **Source commit:** `e5bffbf` (branch `main`)
-- **Generated at:** `2026-12-15T05:37:43.817Z`
+- **Source commit:** `24e2651` (branch `main`)
+- **Generated at:** `2026-12-15T07:33:00.767Z`
 - **Package:** `rcld-islampur-erp@0.2.0` · Node `>=20.9.0`
-- **Source size:** 299 files / 47,313 lines under `src/`; 18 docs; 6 scripts.
+- **Source size:** 312 files / 50,180 lines under `src/`; 18 docs; 6 scripts.
 
 ### Stack (from package.json)
 
@@ -133,7 +133,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | tsx | ^4.20.6 |
 | typescript | ^5.9.3 |
 
-### API Routes (80)
+### API Routes (84)
 
 | Methods | Endpoint | File |
 | --- | --- | --- |
@@ -217,6 +217,10 @@ The exact route, page, model, component, library, script and environment-variabl
 | GET, POST | `/api/subjects` | `src/app/api/subjects/route.ts` |
 | DELETE, GET, PATCH, PUT | `/api/subjects/:id` | `src/app/api/subjects/[id]/route.ts` |
 | POST | `/api/uploads/student-photo` | `src/app/api/uploads/student-photo/route.ts` |
+| GET | `/api/voice/health` | `src/app/api/voice/health/route.ts` |
+| POST | `/api/voice/interpret` | `src/app/api/voice/interpret/route.ts` |
+| POST | `/api/voice/resolve-entity` | `src/app/api/voice/resolve-entity/route.ts` |
+| POST | `/api/voice/transcribe` | `src/app/api/voice/transcribe/route.ts` |
 
 ### App Pages (43)
 
@@ -316,7 +320,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | SynopticOfficeTarget | Mongoose default | `src/models/SynopticOfficeTarget.ts` |
 | User | Mongoose default | `src/models/User.ts` |
 
-### Server Libraries & Feature Modules (54)
+### Server Libraries & Feature Modules (61)
 
 - `src/features/batches/print/printBatchSheet.ts`
 - `src/features/reports/printSynopticReport.ts`
@@ -372,8 +376,15 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/lib/student-upload.ts`
 - `src/lib/student-write-data.ts`
 - `src/lib/timetable.ts`
+- `src/lib/voice/dom-scanner.ts`
+- `src/lib/voice/groq-models.ts`
+- `src/lib/voice/local-fallback.ts`
+- `src/lib/voice/normalizer.ts`
+- `src/lib/voice/react-executor.ts`
+- `src/lib/voice/routes-catalog.ts`
+- `src/lib/voice/types.ts`
 
-### Client / Shared Components (72)
+### Client / Shared Components (74)
 
 - `src/components/BrandLogo.tsx`
 - `src/components/GlobalQuickSearch.tsx`
@@ -447,6 +458,8 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/components/students/profile/edit-fields/StudentPersonalInfoFields.tsx`
 - `src/components/students/profile/edit-fields/StudentQualificationFields.tsx`
 - `src/components/students/profile/edit-fields/fieldTypes.ts`
+- `src/components/voice/VoiceAssistantDock.tsx`
+- `src/components/voice/VoiceAssistantProvider.tsx`
 
 ### Other Source Files (8)
 
@@ -505,6 +518,7 @@ The exact route, page, model, component, library, script and environment-variabl
 - `CLOUDINARY_CLOUD_NAME`
 - `DATA_BACKUP_DIR`
 - `GROQ_API_KEY`
+- `GROQ_MODEL`
 - `MONGODB_DNS_SERVERS`
 - `MONGODB_URI`
 - `NEXT_RUNTIME`

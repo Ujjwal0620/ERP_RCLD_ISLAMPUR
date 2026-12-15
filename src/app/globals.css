@@ -3,6 +3,21 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Hey ERP voice assistant (screen-only) */
+.voice-highlight-pulse {
+  outline: 3px solid #34d399 !important;
+  outline-offset: 2px !important;
+  box-shadow: 0 0 0 6px rgba(52, 211, 153, 0.18) !important;
+  transition: outline-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+@media print {
+  .voice-assistant-root,
+  [data-voice-ui="true"] {
+    display: none !important;
+  }
+}
+
 :root {
   --ink: #182338;
   --muted: #748096;

@@ -11,6 +11,8 @@ import {
   ListTodo, UserMinus, ChartNoAxesCombined, FileSpreadsheet, Images, ShieldAlert
 } from "lucide-react";
 import LogoutButton from "./logout-button";
+import { VoiceAssistantProvider } from "@/components/voice/VoiceAssistantProvider";
+import VoiceAssistantDock from "@/components/voice/VoiceAssistantDock";
 
 const groups = [
   { label: "MAIN", items: [
@@ -52,20 +54,23 @@ const groups = [
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
-  return <div className="erp-shell">
-    <SidebarBackdrop />
-    <aside className="erp-sidebar">
-      <Link className="erp-brand" href="/dashboard"><BrandLogo compact /><span><b>RCLD ISLAMPUR</b><small>INSTITUTE ERP</small></span></Link>
-      <nav className="erp-navigation">{groups.map((group) => <div className="nav-group" key={group.label}><div className="nav-caption">{group.label}</div>{group.items.map((item) => { const Icon = item.icon; return <Link key={item.href} href={item.href} className="nav-link" title={item.label}><Icon size={17} /><span>{item.label}</span></Link>; })}</div>)}</nav>
-      <div className="sidebar-bottom"><div className="user-avatar">{user.name.slice(0, 1).toUpperCase()}</div><div className="user-meta"><b>{user.name}</b><small>{user.role === "SUPER_ADMIN" ? "Super Admin" : "Employee"}</small></div><LogoutButton /></div>
-    </aside>
-    <main className="erp-main">
-      <header className="erp-topbar">
-        <div className="topbar-identity"><SidebarToggle /><div><span className="topbar-kicker">RCLD ISLAMPUR / WORKSPACE</span><b>Institute management</b></div></div>
-        <GlobalQuickSearch />
-        <span className="secure-pill">● Secure session</span>
-      </header>
-      <div className="erp-content">{children}</div>
-    </main>
-  </div>;
+  return <VoiceAssistantProvider>
+    <div className="erp-shell">
+      <SidebarBackdrop />
+      <aside className="erp-sidebar">
+        <Link className="erp-brand" href="/dashboard"><BrandLogo compact /><span><b>RCLD ISLAMPUR</b><small>INSTITUTE ERP</small></span></Link>
+        <nav className="erp-navigation">{groups.map((group) => <div className="nav-group" key={group.label}><div className="nav-caption">{group.label}</div>{group.items.map((item) => { const Icon = item.icon; return <Link key={item.href} href={item.href} className="nav-link" title={item.label}><Icon size={17} /><span>{item.label}</span></Link>; })}</div>)}</nav>
+        <div className="sidebar-bottom"><div className="user-avatar">{user.name.slice(0, 1).toUpperCase()}</div><div className="user-meta"><b>{user.name}</b><small>{user.role === "SUPER_ADMIN" ? "Super Admin" : "Employee"}</small></div><LogoutButton /></div>
+      </aside>
+      <main className="erp-main">
+        <header className="erp-topbar">
+          <div className="topbar-identity"><SidebarToggle /><div><span className="topbar-kicker">RCLD ISLAMPUR / WORKSPACE</span><b>Institute management</b></div></div>
+          <GlobalQuickSearch />
+          <span className="secure-pill">● Secure session</span>
+        </header>
+        <div className="erp-content">{children}</div>
+      </main>
+      <VoiceAssistantDock />
+    </div>
+  </VoiceAssistantProvider>;
 }

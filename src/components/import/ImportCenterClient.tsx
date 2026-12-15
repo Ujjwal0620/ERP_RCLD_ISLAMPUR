@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import Link from "next/link";
 import { normalizeStCode } from "@/lib/import/canonical";
-import { dedupeFeeRows, dedupeStudentRows, type RawFeeRow, type RawStudentRow } from "@/lib/import/canonical-rows";
+import { dedupeFeeRows, dedupeStudentRows, summarizeFeeRowsBySheet, type FeeSheetSummary, type RawFeeRow, type RawStudentRow } from "@/lib/import/canonical-rows";
 import { formatNumber } from "@/lib/format";
 
 const STAGES = ["Reading & Validating File", "Importing Students", "Importing & Matching Fees", "Reconciling & Auditing", "Complete"];
@@ -12,8 +12,8 @@ const FEE_CHUNK = 1000;
 
 type Stats = { inserted: number; updated: number; skipped: number; duplicatesMerged: number; matchedFees: number; skippedUnmatchedFees: number; warnings: number; conflicts: number };
 type Conflict = { stCode: string; rowNumber: number; primaryName: string; conflictingName: string; kind?: string };
-type Parsed = { sheetNames: string[]; studentSheet: string | null; feeSheet: string | null; studentRows: RawStudentRow[]; feeRows: RawFeeRow[] };
-type Preflight = { mode: string; totalStudents: number; existingStudents: number; newStudents: number; duplicateStudents: number; matchedFeeRows: number; skippedFeeRows: number; staleStudents: number; staleFees: number };
+type Parsed = { sheetNames: string[]; studentSheet: string | null; feeSheet: string | null; feeSheets?: string[]; studentRows: RawStudentRow[]; feeRows: RawFeeRow[] };
+type Preflight = { mode: string; feeOnly?: boolean; totalStudents: number; existingStudents: number; newStudents: number; duplicateStudents: number; matchedFeeRows: number; skippedFeeRows: number; staleStudents: number; staleFees: number; matchedFeeCodes?: number; unmatchedFeeCodes?: string[] };
 
 const emptyStats: Stats = { inserted: 0, updated: 0, skipped: 0, duplicatesMerged: 0, matchedFees: 0, skippedUnmatchedFees: 0, warnings: 0, conflicts: 0 };
 
@@ -78,6 +78,7 @@ export default function ImportCenterClient() {
   const [paused, setPaused] = useState(false);
   const [mode, setMode] = useState<"UPSERT" | "SYNC">("UPSERT");
   const [confirmSync, setConfirmSync] = useState(false);
+  const [reconcileExisting, setReconcileExisting] = useState(false);
   const [studentsDone, setStudentsDone] = useState(0);
   const [feesDone, setFeesDone] = useState(0);
   const [stats, setStats] = useState<Stats>(emptyStats);
@@ -89,6 +90,8 @@ export default function ImportCenterClient() {
   const [preflight, setPreflight] = useState<Preflight | null>(null);
   const [studentRows, setStudentRows] = useState<RawStudentRow[]>([]);
   const [matchedFeeRows, setMatchedFeeRows] = useState<RawFeeRow[]>([]);
+  const [sheetSummaries, setSheetSummaries] = useState<FeeSheetSummary[]>([]);
+  const [unmatchedStCodes, setUnmatchedStCodes] = useState<string[]>([]);
   const [duplicateStudents, setDuplicateStudents] = useState(0);
   const [duplicateFees, setDuplicateFees] = useState(0);
   const pausedRef = useRef(false);
@@ -102,18 +105,27 @@ export default function ImportCenterClient() {
   async function runPreflight(source: Parsed, selectedMode: "UPSERT" | "SYNC") {
     const studentDedupe = dedupeStudentRows(source.studentRows);
     const feeDedupe = dedupeFeeRows(source.feeRows);
-    const codes = new Set(studentDedupe.rows.map((row) => normalizeStCode(row.stCode)).filter(Boolean));
-    const matched = feeDedupe.rows.filter((row) => codes.has(normalizeStCode(row.St_Code ?? row.stCode ?? row.RegistrationNo ?? row.registrationNo)));
-    const unmatched = feeDedupe.rows.filter((row) => !codes.has(normalizeStCode(row.St_Code ?? row.stCode ?? row.RegistrationNo ?? row.registrationNo)));
+    const rowCode = (row: RawFeeRow) => normalizeStCode(row.St_Code ?? row.stCode ?? row.RegistrationNo ?? row.registrationNo);
+    const studentCodes = new Set(studentDedupe.rows.map((row) => normalizeStCode(row.stCode)).filter(Boolean));
+    const feeOnly = studentCodes.size === 0;
+    // A payment-list-only workbook has no student master: every fee row is a
+    // candidate and the server matches it against MongoDB by St_Code. In the
+    // standard two-sheet flow, rows absent from Sheet 1 stay skipped.
+    const matched = feeOnly ? feeDedupe.rows : feeDedupe.rows.filter((row) => studentCodes.has(rowCode(row)));
+    const unmatched = feeOnly ? [] : feeDedupe.rows.filter((row) => !studentCodes.has(rowCode(row)));
+    const feeCodes = [...new Set(feeDedupe.rows.map(rowCode).filter(Boolean))];
+    const preflightCodes = new Set([...studentCodes, ...feeCodes]);
     setStudentRows(studentDedupe.rows);
     setMatchedFeeRows(matched);
+    setSheetSummaries(summarizeFeeRowsBySheet(feeDedupe.rows));
+    setUnmatchedStCodes([]);
     setDuplicateStudents(studentDedupe.conflicts.length);
     setDuplicateFees(feeDedupe.conflicts.length);
     setConflicts([
       ...studentDedupe.conflicts.map((conflict) => ({ ...conflict, kind: "DUPLICATE_ST_CODE" })),
       ...feeDedupe.conflicts.map((conflict) => ({ ...conflict, kind: "DUPLICATE_FEE" })),
       ...unmatched.map((row) => ({
-        stCode: normalizeStCode(row.St_Code ?? row.stCode ?? row.RegistrationNo ?? row.registrationNo),
+        stCode: rowCode(row),
         rowNumber: Number(row.__row ?? 0),
         primaryName: String(row.St_Name ?? row.stName ?? ""),
         conflictingName: String(row.St_Name_cr ?? ""),
@@ -124,12 +136,15 @@ export default function ImportCenterClient() {
     try {
       const result = await postJson<Preflight & { ok: boolean }>("/api/import/session/preflight", {
         mode: selectedMode,
-        stCodes: [...codes],
+        stCodes: [...preflightCodes],
+        feeOnly,
+        feeCodes,
         matchedFeeRows: matched.length,
         skippedFeeRows: unmatched.length,
         duplicateStudents: studentDedupe.conflicts.length
       });
       setPreflight(result);
+      setUnmatchedStCodes(result.unmatchedFeeCodes ?? []);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "PREFLIGHT_FAILED");
     }
@@ -148,12 +163,23 @@ export default function ImportCenterClient() {
     setPreflight(null);
     setStudentRows([]);
     setMatchedFeeRows([]);
+    setSheetSummaries([]);
+    setUnmatchedStCodes([]);
     try {
       const result = await parseWorkbook(selected);
-      if (!result.studentSheet) throw new Error("Sheet 1 must contain the student master with St_Code and D_O_A. Use the standard template.");
+      if (!result.studentSheet && !result.feeRows.length) {
+        throw new Error("No student master or payment-list sheet could be detected in this workbook.");
+      }
+      // SYNC replaces every student missing from the workbook; that is never
+      // safe for a fee-only daily payment list.
+      const activeMode: "UPSERT" | "SYNC" = result.studentSheet ? mode : "UPSERT";
+      if (activeMode !== mode) {
+        setMode("UPSERT");
+        setConfirmSync(false);
+      }
       setParsed(result);
       setStage(1);
-      await runPreflight(result, mode);
+      await runPreflight(result, activeMode);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "FILE_READ_FAILED");
       setStage(-1);
@@ -177,6 +203,7 @@ export default function ImportCenterClient() {
         studentRows: studentRows.length,
         feeRows: matchedFeeRows.length,
         skippedFeeRows: preflight.skippedFeeRows,
+        reconcileExisting,
         preflight
       });
       sessionRef.current = session.sessionId;
@@ -212,10 +239,14 @@ export default function ImportCenterClient() {
           if (cancelledRef.current) return;
           while (pausedRef.current && !cancelledRef.current) await sleep(250);
           const batch = matchedFeeRows.slice(index, index + FEE_CHUNK);
-          const result = await postJson<{ inserted?: number; updated?: number; skipped?: number; matchedFees?: number; duplicatesMerged?: number; warnings?: number }>("/api/import/fees/chunk", {
+          const result = await postJson<{ inserted?: number; updated?: number; skipped?: number; matchedFees?: number; duplicatesMerged?: number; warnings?: number; unmatchedStCodes?: string[]; reconciledPlanPayments?: number }>("/api/import/fees/chunk", {
             sessionId: session.sessionId,
+            reconcileExisting,
             rows: batch
           });
+          if (result.unmatchedStCodes?.length) {
+            setUnmatchedStCodes((current) => [...new Set([...current, ...(result.unmatchedStCodes ?? [])])]);
+          }
           setFeesDone(Math.min(matchedFeeRows.length, index + batch.length));
           setStats((current) => ({
             ...current,
@@ -268,8 +299,8 @@ export default function ImportCenterClient() {
       <div className="erp-card">
         <div className="erp-card-head">
           <div>
-            <h2>Standard 2-Sheet Excel Import</h2>
-            <p>Sheet 1 is the authoritative student master; duplicate stCodes are merged. Fee rows without a Sheet 1 stCode are skipped, never inserted.</p>
+            <h2>Student &amp; Payment Excel Import</h2>
+            <p>Import the 2-sheet student master template or the daily <strong>STUDENT PAYMENT LIST</strong> workbook. Header rows are detected automatically, every payment sheet is read, and fee rows are matched to existing students by St_Code.</p>
           </div>
           <button type="button" className="secondary-action" onClick={downloadTemplate}>Download Standard Excel Template</button>
         </div>
@@ -279,8 +310,12 @@ export default function ImportCenterClient() {
             <span>Import mode</span>
             <select value={mode} onChange={(event) => { const next = event.target.value as "UPSERT" | "SYNC"; setMode(next); setConfirmSync(false); if (parsed) void runPreflight(parsed, next); }}>
               <option value="UPSERT">Standard Upsert</option>
-              <option value="SYNC">Exact Replace / Sync (delete stale records)</option>
+              <option value="SYNC" disabled={Boolean(parsed && studentRows.length === 0)}>Exact Replace / Sync (delete stale records)</option>
             </select>
+          </label>
+          <label className="import-confirm">
+            <input type="checkbox" checked={reconcileExisting} onChange={(event) => setReconcileExisting(event.target.checked)} />
+            Reconcile existing receipts (including manually entered ones)
           </label>
           {mode === "SYNC" && (
             <label className="import-confirm">
@@ -292,18 +327,76 @@ export default function ImportCenterClient() {
         {parsed && (
           <>
             <div className="import-detected">
-              <span className="status-pill ok">Students: {parsed.studentSheet || "Sheet 1"} ({formatNumber(studentRows.length)} unique)</span>
-              <span className="status-pill ok">Fees: {parsed.feeSheet || "not found"} ({formatNumber(matchedFeeRows.length)} matched)</span>
+              {parsed.studentSheet ? (
+                <span className="status-pill ok">Students: {parsed.studentSheet} ({formatNumber(studentRows.length)} unique)</span>
+              ) : (
+                <span className="status-pill">Fee-only workbook (no student master)</span>
+              )}
+              {(parsed.feeSheets ?? (parsed.feeSheet ? [parsed.feeSheet] : [])).length ? (
+                <span className="status-pill ok">
+                  Payment sheets: {(parsed.feeSheets ?? [parsed.feeSheet]).filter(Boolean).join(", ")} ({formatNumber(matchedFeeRows.length)} rows)
+                </span>
+              ) : (
+                <span className="status-pill bad">No payment sheet detected</span>
+              )}
               <span className="status-pill">Duplicate stCodes merged: {formatNumber(duplicateStudents)}</span>
               <span className="status-pill">Duplicate fees merged: {formatNumber(duplicateFees)}</span>
               <span className="status-pill">Unmatched fees skipped: {formatNumber(preflight?.skippedFeeRows ?? 0)}</span>
             </div>
             {preflight && (
               <div className="import-detected">
-                <span className="status-pill ok">{formatNumber(preflight.existingStudents)} existing students updated</span>
-                <span className="status-pill ok">{formatNumber(preflight.newStudents)} new students added</span>
-                {mode === "SYNC" && <span className="status-pill bad">{formatNumber(preflight.staleStudents)} stale students to remove</span>}
-                {mode === "SYNC" && <span className="status-pill bad">{formatNumber(preflight.staleFees)} old fee payments to remove</span>}
+                {preflight.feeOnly ? (
+                  <>
+                    <span className="status-pill ok">{formatNumber(preflight.matchedFeeCodes ?? 0)} St_Codes matched to existing students</span>
+                    <span className={preflight.unmatchedFeeCodes?.length ? "status-pill bad" : "status-pill ok"}>
+                      {formatNumber(preflight.unmatchedFeeCodes?.length ?? 0)} St_Codes not found (their rows will be skipped)
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="status-pill ok">{formatNumber(preflight.existingStudents)} existing students updated</span>
+                    <span className="status-pill ok">{formatNumber(preflight.newStudents)} new students added</span>
+                    {mode === "SYNC" && <span className="status-pill bad">{formatNumber(preflight.staleStudents)} stale students to remove</span>}
+                    {mode === "SYNC" && <span className="status-pill bad">{formatNumber(preflight.staleFees)} old fee payments to remove</span>}
+                  </>
+                )}
+              </div>
+            )}
+            {sheetSummaries.length > 0 && (
+              <div className="import-sheet-preview">
+                <h3>Pre-commit sheet preview</h3>
+                <div className="student-table-wrap">
+                  <table className="student-table">
+                    <thead>
+                      <tr>
+                        <th>Sheet</th>
+                        <th>Receipts</th>
+                        <th>Admission</th>
+                        <th>Installment</th>
+                        <th>Lab</th>
+                        <th>Registration</th>
+                        <th>Other extras</th>
+                        <th>Total</th>
+                        <th>Flags</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sheetSummaries.map((sheet) => (
+                        <tr key={sheet.sheet}>
+                          <td>{sheet.sheet}</td>
+                          <td>{formatNumber(sheet.receipts)}</td>
+                          <td>{formatNumber(sheet.admission)}</td>
+                          <td>{formatNumber(sheet.installment)}</td>
+                          <td>{formatNumber(sheet.lab)}</td>
+                          <td>{formatNumber(sheet.registration)}</td>
+                          <td>{formatNumber(sheet.otherExtras)}</td>
+                          <td><b>{formatNumber(sheet.total)}</b></td>
+                          <td><small>{sheet.flags.length ? sheet.flags.join(", ") : "—"}</small></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
           </>
@@ -338,15 +431,21 @@ export default function ImportCenterClient() {
             <div><span>Skipped unchanged</span><strong>{formatNumber(stats.skipped)}</strong></div>
             <div><span>Duplicates merged</span><strong>{formatNumber(stats.duplicatesMerged)}</strong></div>
             <div><span>Matched fees</span><strong>{formatNumber(stats.matchedFees)}</strong></div>
-            <div><span>Unmatched fees skipped</span><strong>{formatNumber(preflight?.skippedFeeRows ?? 0)}</strong></div>
+            <div><span>Unmatched fees skipped</span><strong>{formatNumber(Number(summary?.unmatchedSkipped ?? preflight?.skippedFeeRows ?? 0))}</strong></div>
             <div><span>Warnings</span><strong>{formatNumber(stats.warnings)}</strong></div>
           </div>
           {summary && (
             <div className="import-summary">
               <h3>Import complete</h3>
               <p>
-                Skipped {formatNumber(Number(summary?.unmatchedSkipped ?? 0))} fee rows without a matching Sheet 1 stCode.
+                Skipped {formatNumber(Number(summary?.unmatchedSkipped ?? 0))} fee rows without a matching student St_Code.
+                {reconcileExisting ? " Existing receipts (including manual entries) were reconciled in place." : ""}
               </p>
+              {unmatchedStCodes.length > 0 && (
+                <p>
+                  <strong>Unmatched St_Codes:</strong> {unmatchedStCodes.join(", ")}
+                </p>
+              )}
               {mode === "SYNC" && (
                 <p>
                   Removed {formatNumber(Number(summary?.removedStale ?? 0))} stale students, {formatNumber(Number(summary?.removedStaleFees ?? 0))} old imported fees, and {formatNumber(Number(summary?.removedStaleDependents ?? 0))} dependent records.

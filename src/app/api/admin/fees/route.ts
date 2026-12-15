@@ -1,17 +1,20 @@
 import { NextResponse } from "next/server";
 import { requirePermission } from "@/lib/auth";
+import { connectToDatabase } from "@/lib/db";
 import { recalculateStudentFees } from "@/lib/import/fee-aggregate";
 import { normalizeStCode, parseSafeDate } from "@/lib/import/canonical";
-import { normalizeMrNo } from "@/lib/import/canonical-rows";
 import { buildFeePaymentFields, normalizePaymentMode } from "@/lib/fees/fee-ledger";
+import { normalizeReceiptNo } from "@/lib/fees/student-fee-summary";
 import FeePayment from "@/models/FeePayment";
 import Student from "@/models/Student";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
   try {
     const actor = await requirePermission("students.update");
+    await connectToDatabase();
     const body = await request.json().catch(() => ({})) as Record<string, unknown>;
     const stCode = normalizeStCode(body.stCode);
     const mrNo = String(body.mrNo ?? "").trim().replace(/\.0+$/, "");
@@ -23,7 +26,7 @@ export async function POST(request: Request) {
     const student = await Student.findOne({ stCode }).select("_id course").lean();
     if (!student) return NextResponse.json({ ok: false, error: "STUDENT_NOT_FOUND" }, { status: 404 });
 
-    const normalizedMrNo = normalizeMrNo(mrNo);
+    const normalizedMrNo = normalizeReceiptNo(mrNo);
     const normalizedPaymentKey = `${stCode}|${normalizedMrNo}`;
     const fields = buildFeePaymentFields({
       admissionFee: body.admissionFee,
@@ -44,7 +47,10 @@ export async function POST(request: Request) {
         $or: [
           { normalizedPaymentKey },
           { stCode, normalizedMrNo },
-          { stCode, mrNo, paymentDate: date.date, amountPaid }
+          // Legacy rows created before `normalizedMrNo` existed still use the
+          // same MR No. Match on it instead of date+amount so an unrelated
+          // receipt with the same date/amount is never overwritten.
+          { stCode, mrNo },
         ]
       },
       {

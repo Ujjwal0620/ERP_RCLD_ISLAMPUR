@@ -12,9 +12,10 @@ export async function POST(request: Request) {
   try {
     const actor = await requirePermission("students.create");
     await ensureCanonicalIndexes();
-    const body = await request.json().catch(() => ({})) as { fileName?: string; mode?: string; studentRows?: number; feeRows?: number; skippedFeeRows?: number; preflight?: Record<string, unknown> };
+    const body = await request.json().catch(() => ({})) as { fileName?: string; mode?: string; studentRows?: number; feeRows?: number; skippedFeeRows?: number; preflight?: Record<string, unknown>; reconcileExisting?: boolean };
     const fileName = String(body.fileName ?? "students.xlsx").slice(0, 240);
     const mode = body.mode === "SYNC" ? "SYNC" : "UPSERT";
+    const reconcileExisting = body.reconcileExisting === true;
     const sessionId = randomUUID();
 
     await ImportSession.create({
@@ -28,7 +29,7 @@ export async function POST(request: Request) {
         feeRows: Math.max(0, Number(body.feeRows) || 0),
         unmatchedFeesSkipped: Math.max(0, Number(body.skippedFeeRows) || 0)
       },
-      preflight: body.preflight ?? {},
+      preflight: { ...(body.preflight ?? {}), reconcileExisting },
       startedAt: new Date()
     });
 

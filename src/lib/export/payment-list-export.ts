@@ -1,5 +1,5 @@
 import ExcelJS from "exceljs";
-import { dashDate } from "@/lib/export/export-labels";
+import { dashDate, slashDate } from "@/lib/export/export-labels";
 import { normalizeFeePayment, normalizePaymentMode } from "@/lib/fees/fee-ledger";
 
 const THIN = { style: "thin" as const, color: { argb: "FF000000" } };
@@ -30,6 +30,12 @@ export type PaymentListRow = {
 export type PaymentListExportInput = {
   rows: PaymentListRow[];
   rangeLabel: string;
+  /** Worksheet name. Defaults to "Payment List". */
+  sheetName?: string;
+  /** A1 title. Defaults to "STUDENT PAYMENT LIST (rangeLabel)". */
+  title?: string;
+  /** Append the SYNOPSIS block (Cash/Online split). Defaults to true. */
+  includeSynopsis?: boolean;
 };
 
 /** Safe numeric parser: comma-formatted strings and blanks never become NaN. */
@@ -226,12 +232,12 @@ export function appendPaymentListSheet(
   workbook: ExcelJS.Workbook,
   input: PaymentListExportInput,
 ): ExcelJS.Worksheet {
-  const { rows, rangeLabel } = input;
-  const sheet = workbook.addWorksheet("Payment List");
+  const { rows, rangeLabel, sheetName, title, includeSynopsis = true } = input;
+  const sheet = workbook.addWorksheet(sheetName || "Payment List");
 
   sheet.mergeCells(1, 1, 1, LAST_COLUMN);
   const titleCell = sheet.getCell(1, 1);
-  titleCell.value = `STUDENT PAYMENT LIST (${rangeLabel})`;
+  titleCell.value = title || `STUDENT PAYMENT LIST (${rangeLabel})`;
   titleCell.font = { name: FONT, size: 14, bold: true };
   titleCell.alignment = { horizontal: "center", vertical: "middle" };
   titleCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: TITLE_FILL } };
@@ -239,7 +245,7 @@ export function appendPaymentListSheet(
   sheet.getRow(1).height = 26;
 
   const headers = [
-    "Sl No",
+    "Sl No.",
     "St_Code",
     "Student Name",
     "Course",
@@ -319,8 +325,9 @@ export function appendPaymentListSheet(
   const mainTotalRow = lastDataRow + 1;
   const totalRow = sheet.getRow(mainTotalRow);
   totalRow.height = 22;
-  const totalLabel = totalRow.getCell(10);
-  totalLabel.value = "Total-";
+  // The reference workbook prints the footer label in column A and the SUM in K.
+  const totalLabel = totalRow.getCell(1);
+  totalLabel.value = "TOTAL -";
   totalLabel.font = { name: FONT, size: 11, bold: true };
   totalLabel.alignment = { horizontal: "center", vertical: "middle" };
   totalLabel.border = ALL_BORDERS;
@@ -334,6 +341,13 @@ export function appendPaymentListSheet(
   totalValue.numFmt = "#,##0.00";
 
   // --- SYNOPSIS (columns C..F) ---------------------------------------------
+  if (!includeSynopsis) {
+    [7, 12, 26, 18, 12, 18, 22, 16, 14, 46, 14].forEach((width, index) => {
+      sheet.getColumn(index + 1).width = width;
+    });
+    setPrintSetup(sheet, "K", mainTotalRow);
+    return sheet;
+  }
   const spacerRow = mainTotalRow + 1;
   const synTitleRow = spacerRow + 1;
   const synHeaderRow = synTitleRow + 1;
@@ -467,11 +481,169 @@ export function appendPaymentListSheet(
   return sheet;
 }
 
-export function buildPaymentListWorkbook(input: PaymentListExportInput): ExcelJS.Workbook {
+const VALID_DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
+
+function mrSortValue(row: PaymentListRow): number {
+  const digits = text(row.mrNo).replace(/[^0-9]/g, "");
+  return digits ? Number(digits) : Number.MAX_SAFE_INTEGER;
+}
+
+/** Within a daily sheet receipts are listed by MR No. (numeric when possible). */
+function compareByMrNo(a: PaymentListRow, b: PaymentListRow): number {
+  const diff = mrSortValue(a) - mrSortValue(b);
+  if (diff !== 0) return diff;
+  return (
+    text(a.mrNo).localeCompare(text(b.mrNo)) ||
+    text(a.stCode).localeCompare(text(b.stCode))
+  );
+}
+
+type DatedGroup = { dateKey: string; rows: PaymentListRow[] };
+
+function groupRowsByDate(rows: PaymentListRow[]): DatedGroup[] {
+  const groups = new Map<string, PaymentListRow[]>();
+  for (const row of rows) {
+    const key = VALID_DATE_KEY.test(row.paymentDateKey) ? row.paymentDateKey : "";
+    const bucket = groups.get(key);
+    if (bucket) bucket.push(row);
+    else groups.set(key, [row]);
+  }
+  return [...groups.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([dateKey, groupRows]) => ({ dateKey, rows: [...groupRows].sort(compareByMrNo) }));
+}
+
+/** Optional cross-date Summary sheet (receipts + money per payment date). */
+function appendSummarySheet(workbook: ExcelJS.Workbook, groups: DatedGroup[]): ExcelJS.Worksheet {
+  const sheet = workbook.addWorksheet("Summary");
+  const lastColumn = 7;
+  sheet.mergeCells(1, 1, 1, lastColumn);
+  const titleCell = sheet.getCell(1, 1);
+  titleCell.value = "STUDENT PAYMENT LIST SUMMARY";
+  titleCell.font = { name: FONT, size: 14, bold: true };
+  titleCell.alignment = { horizontal: "center", vertical: "middle" };
+  titleCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: TITLE_FILL } };
+  borderMergedRow(sheet, 1, 1, lastColumn);
+  sheet.getRow(1).height = 26;
+
+  const headers = ["Sl No", "Date", "Receipts", "Admission", "Installment", "Others", "Total"];
+  const headerRow = sheet.getRow(2);
+  headerRow.height = 24;
+  headers.forEach((header, index) => {
+    const cell = headerRow.getCell(index + 1);
+    cell.value = header;
+    cell.font = { name: FONT, size: 11, bold: true };
+    cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+    cell.border = ALL_BORDERS;
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: HEADER_FILL } };
+  });
+
+  const totals = { receipts: 0, admission: 0, installment: 0, others: 0, total: 0 };
+  groups.forEach((group, index) => {
+    const fees = group.rows.map(rowFeeMap);
+    const admission = round2(fees.reduce((sum, fee) => sum + fee.admissionFee, 0));
+    const installment = round2(fees.reduce((sum, fee) => sum + fee.installmentFee, 0));
+    const others = round2(
+      fees.reduce(
+        (sum, fee) =>
+          sum +
+          money(fee.registrationFee) +
+          money(fee.labCharge) +
+          money(fee.lateFine) +
+          money(fee.idCard) +
+          money(fee.examFee) +
+          money(fee.kits) +
+          money(fee.certificateCorrection) +
+          money(fee.legacyOther),
+        0,
+      ),
+    );
+    const total = round2(group.rows.reduce((sum, row) => sum + money(row.total), 0));
+    totals.receipts += group.rows.length;
+    totals.admission = round2(totals.admission + admission);
+    totals.installment = round2(totals.installment + installment);
+    totals.others = round2(totals.others + others);
+    totals.total = round2(totals.total + total);
+
+    const line = sheet.getRow(index + 3);
+    const values: Array<string | number> = [
+      index + 1,
+      group.dateKey ? slashDate(group.dateKey) : "Undated",
+      group.rows.length,
+      admission,
+      installment,
+      others,
+      total,
+    ];
+    values.forEach((entry, columnIndex) => {
+      const cell = line.getCell(columnIndex + 1);
+      cell.value = entry;
+      cell.font = { name: FONT, size: 10.5 };
+      cell.border = ALL_BORDERS;
+      cell.alignment = { horizontal: "center", vertical: "middle" };
+      if (typeof entry === "number" && columnIndex >= 3) cell.numFmt = "#,##0.00";
+    });
+  });
+
+  const totalRow = sheet.getRow(groups.length + 3);
+  const label = totalRow.getCell(2);
+  label.value = "TOTAL -";
+  label.font = { name: FONT, size: 11, bold: true };
+  label.alignment = { horizontal: "center", vertical: "middle" };
+  label.border = ALL_BORDERS;
+  const firstData = 3;
+  const lastData = groups.length + 2;
+  const totalValues = [
+    { column: 3, key: "receipts" as const, fmt: "0" },
+    { column: 4, key: "admission" as const, fmt: "#,##0.00" },
+    { column: 5, key: "installment" as const, fmt: "#,##0.00" },
+    { column: 6, key: "others" as const, fmt: "#,##0.00" },
+    { column: 7, key: "total" as const, fmt: "#,##0.00" },
+  ];
+  for (const item of totalValues) {
+    const cell = totalRow.getCell(item.column);
+    cell.value = groups.length
+      ? {
+          formula: `SUM(${sheet.getColumn(item.column).letter}${firstData}:${sheet.getColumn(item.column).letter}${lastData})`,
+          result: totals[item.key],
+        }
+      : 0;
+    cell.font = { name: FONT, size: 11, bold: true };
+    cell.alignment = { horizontal: "center", vertical: "middle" };
+    cell.border = ALL_BORDERS;
+    cell.numFmt = item.fmt;
+  }
+
+  [7, 16, 12, 14, 14, 14, 14].forEach((width, index) => {
+    sheet.getColumn(index + 1).width = width;
+  });
+  setPrintSetup(sheet, "G", totalRow.number);
+  return sheet;
+}
+
+/**
+ * Builds the date-wise "STUDENT PAYMENT LIST" workbook: one worksheet per IST
+ * payment date named `DD-MM-YYYY` (exact 11-column layout), plus an optional
+ * Summary sheet. Rows inside each sheet are sorted by MR No.
+ */
+export function buildPaymentListWorkbook(
+  input: PaymentListExportInput & { includeSummary?: boolean },
+): ExcelJS.Workbook {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "RCLD ISLAMPUR ERP";
   workbook.created = new Date();
   workbook.calcProperties.fullCalcOnLoad = true;
-  appendPaymentListSheet(workbook, input);
+  const groups = groupRowsByDate(input.rows);
+  for (const group of groups) {
+    const label = group.dateKey ? slashDate(group.dateKey) : input.rangeLabel;
+    appendPaymentListSheet(workbook, {
+      rows: group.rows,
+      rangeLabel: label,
+      sheetName: group.dateKey ? dashDate(group.dateKey) : "Payment List",
+      title: `STUDENT PAYMENT LIST (${label})`,
+      includeSynopsis: input.includeSynopsis ?? false,
+    });
+  }
+  if (input.includeSummary) appendSummarySheet(workbook, groups);
   return workbook;
 }

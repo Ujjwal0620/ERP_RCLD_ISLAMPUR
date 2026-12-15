@@ -13,7 +13,8 @@ export const SYNOPTIC_OFFICE_HEADS = [
   { key: "ROYALTY", label: "ROYALTY" },
 ] as const;
 
-export type SynopticOfficeHeadKey = (typeof SYNOPTIC_OFFICE_HEADS)[number]["key"];
+export type SynopticOfficeHeadKey =
+  (typeof SYNOPTIC_OFFICE_HEADS)[number]["key"];
 
 const headSchema = new Schema(
   {
@@ -24,22 +25,33 @@ const headSchema = new Schema(
     nonTargetedStudents: { type: Number, default: 0, min: 0 },
     nonTargetedAmount: { type: Number, default: 0, min: 0 },
   },
-  { _id: false }
+  { _id: false },
 );
 
 const schema = new Schema(
   {
-    month: { type: String, required: true, trim: true, unique: true, index: true }, // YYYY-MM
+    month: {
+      type: String,
+      required: true,
+      trim: true,
+      unique: true,
+      index: true,
+    }, // YYYY-MM
     heads: { type: [headSchema], default: [] },
     updatedBy: { type: String, default: "" },
   },
-  { timestamps: true, strict: "throw" }
+  { timestamps: true, strict: "throw" },
 );
 
 export type SynopticOfficeTargetDocument = InferSchemaType<typeof schema>;
 
 const SynopticOfficeTarget =
-  (mongoose.models.SynopticOfficeTarget as Model<SynopticOfficeTargetDocument>) ||
-  mongoose.model<SynopticOfficeTargetDocument>("SynopticOfficeTarget", schema, "synoptic_office_targets");
+  (mongoose.models
+    .SynopticOfficeTarget as Model<SynopticOfficeTargetDocument>) ||
+  mongoose.model<SynopticOfficeTargetDocument>(
+    "SynopticOfficeTarget",
+    schema,
+    "synoptic_office_targets",
+  );
 
 export default SynopticOfficeTarget;

@@ -260,6 +260,14 @@ input {
   border-radius: 8px;
   font-size: 12px !important;
 }
+.form-success {
+  color: #067647 !important;
+  background: #ecfdf3;
+  border: 1px solid #abefc6;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 12px !important;
+}
 .spin {
   animation: spin 1s linear infinite;
 }
@@ -2366,6 +2374,18 @@ input {
 .photo-manager {
   display: grid;
   gap: 16px;
+}
+.import-sheet-preview {
+  display: grid;
+  gap: 8px;
+}
+.import-sheet-preview h3 {
+  font-size: 13px;
+  font-weight: 800;
+  color: #334155;
+}
+.import-sheet-preview .student-table-wrap {
+  margin: 0;
 }
 .import-upload-row {
   display: flex;

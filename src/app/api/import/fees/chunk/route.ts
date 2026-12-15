@@ -2,19 +2,22 @@ import { NextResponse } from "next/server";
 import { requirePermission } from "@/lib/auth";
 import { ensureCanonicalIndexes } from "@/lib/ensure-indexes";
 import { extractNormalizedStCode } from "@/lib/import/canonical";
-import { buildFeeUpsertOperations, dedupeFeeRows, feeKey, normalizeFeeRow, normalizeMrNo, type RawFeeRow } from "@/lib/import/canonical-rows";
+import { buildFeeUpsertOperations, dedupeFeeRows, feeKey, normalizeFeeRow, normalizeMrNo, type NormalizedFee, type RawFeeRow } from "@/lib/import/canonical-rows";
+import { normalizeFeeStCode, normalizeReceiptNo } from "@/lib/fees/student-fee-summary";
 import FeePayment from "@/models/FeePayment";
 import ImportConflict from "@/models/ImportConflict";
 import ImportSession from "@/models/ImportSession";
 import Student from "@/models/Student";
+import StudentFee from "@/models/StudentFee";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
 
 const FEE_CORE_FIELDS = [
   "stCode", "normalizedStCode", "mrNo", "normalizedMrNo", "normalizedPaymentKey", "financialYear", "paymentDate",
-  "amountPaid", "feeBucket", "items", "breakup", "course", "studentId", "isMappedToStudent",
-  "studentNameClean", "rawStudentName"
+  "amountPaid", "admissionFee", "installmentFee", "mainFeeTotal", "otherFees", "otherFeesTotal",
+  "feeBucket", "items", "breakup", "paymentMode", "transactionId", "referenceNumber",
+  "course", "studentId", "isMappedToStudent", "studentNameClean", "rawStudentName"
 ];
 
 function comparable(value: unknown): string {
@@ -34,13 +37,93 @@ function feeChanged(existing: Record<string, unknown>, next: Record<string, unkn
   });
 }
 
+type PlanLike = {
+  _id: unknown;
+  stCode?: string | null;
+  normalizedStCode?: string | null;
+  studentId?: unknown;
+  payments?: Array<Record<string, unknown>>;
+};
+
+type ReconcileStudent = { _id?: unknown; course?: string | null };
+
+/**
+ * Keeps the paired `StudentFee.payments[]` subdocument in step with the
+ * corrected FeePayment receipt. Manual plan copies override imported copies in
+ * the fee summary, so updating only FeePayment would leave the stale amount
+ * visible. Only the subdocument with the same MR No. is touched.
+ */
+async function syncPlanPayments(rows: NormalizedFee[], studentByCode: Map<string, ReconcileStudent>): Promise<number> {
+  const codes = [...new Set(rows.map((row) => normalizeFeeStCode(row.stCode)).filter(Boolean))];
+  if (!codes.length) return 0;
+  const plans = await StudentFee.find({
+    $or: [
+      { stCode: { $in: codes } },
+      { normalizedStCode: { $in: codes } },
+      { studentId: { $in: [...studentByCode.values()].map((student) => student._id).filter(Boolean) } }
+    ]
+  }).lean<PlanLike[]>();
+
+  const byCode = new Map<string, PlanLike>();
+  const byStudentId = new Map<string, PlanLike>();
+  for (const plan of plans) {
+    const code = normalizeFeeStCode(plan.stCode || plan.normalizedStCode);
+    if (code && !byCode.has(code)) byCode.set(code, plan);
+    if (plan.studentId) byStudentId.set(String(plan.studentId), plan);
+  }
+
+  const operations: Array<Record<string, unknown>> = [];
+  for (const row of rows) {
+    const student = studentByCode.get(row.stCode);
+    const plan = byCode.get(normalizeFeeStCode(row.stCode)) ?? (student?._id ? byStudentId.get(String(student._id)) : undefined);
+    if (!plan) continue;
+    const payments = Array.isArray(plan.payments) ? plan.payments : [];
+    const targetMrNo = normalizeReceiptNo(row.normalizedMrNo || row.mrNo);
+    const index = payments.findIndex((payment) => normalizeReceiptNo(payment.normalizedMrNo || payment.receiptNo) === targetMrNo);
+    if (index < 0) continue;
+
+    const items = row.items.map((item) => ({
+      purpose: item.purpose,
+      type: item.type,
+      feeBucket: item.feeBucket,
+      amount: item.amount,
+      installmentMonth: item.installmentMonth
+    }));
+    operations.push({
+      updateOne: {
+        filter: { _id: plan._id },
+        update: {
+          $set: {
+            [`payments.${index}.receiptNo`]: row.mrNo,
+            [`payments.${index}.normalizedMrNo`]: row.normalizedMrNo,
+            [`payments.${index}.paymentDate`]: row.paymentDate,
+            [`payments.${index}.paymentMethod`]: row.paymentMode,
+            [`payments.${index}.transactionId`]: row.transactionId,
+            [`payments.${index}.referenceNumber`]: row.transactionId,
+            [`payments.${index}.totalAmount`]: row.amountPaid,
+            [`payments.${index}.registrationFee`]: row.otherFees.registrationFee,
+            [`payments.${index}.labCharge`]: row.otherFees.labCharge,
+            [`payments.${index}.lateFine`]: row.otherFees.lateFine,
+            [`payments.${index}.items`]: items
+          }
+        }
+      }
+    });
+  }
+  if (operations.length) await StudentFee.bulkWrite(operations as never, { ordered: false });
+  return operations.length;
+}
+
 export async function POST(request: Request) {
   try {
     const actor = await requirePermission("students.create");
     await ensureCanonicalIndexes();
-    const body = await request.json().catch(() => ({})) as { sessionId?: string; rows?: RawFeeRow[] };
+    const body = await request.json().catch(() => ({})) as { sessionId?: string; rows?: RawFeeRow[]; reconcileExisting?: boolean };
     const sessionId = String(body.sessionId ?? "");
     const rows = Array.isArray(body.rows) ? body.rows.slice(0, 3000) : [];
+    // Opt-in correction of previously entered receipts (including MANUAL). The
+    // default keeps the old "never overwrite manual entries" behaviour.
+    const reconcileExisting = body.reconcileExisting === true;
     if (!sessionId || rows.length === 0) return NextResponse.json({ ok: false, error: "INVALID_CHUNK" }, { status: 400 });
 
     const session = await ImportSession.findOne({ sessionId, actorId: actor.id });
@@ -96,7 +179,8 @@ export async function POST(request: Request) {
     const changedRows = matchedRows.filter((row) => {
       const existing = byKey.get(row.normalizedPaymentKey) ?? byKey.get(`${row.stCode}|${row.normalizedMrNo}|${row.financialYear}`);
       if (!existing) return true;
-      if (String(existing.source ?? "") === "MANUAL") return false;
+      // MANUAL receipts are left untouched unless reconciliation is requested.
+      if (String(existing.source ?? "") === "MANUAL" && !reconcileExisting) return false;
       return feeChanged(existing, row.set, studentByCode.get(row.stCode)?._id ?? null);
     });
 
@@ -113,7 +197,22 @@ export async function POST(request: Request) {
       inserted = (result.upsertedCount ?? 0) || 0;
       updated = (result.modifiedCount ?? 0) || 0;
     }
+    // Mirror corrected values onto the StudentFee plan subdocument so the fee
+    // summary (where plan copies win) shows the same amounts. Reconciliation
+    // mode syncs every matched receipt, because a stale plan copy with a
+    // different amount would otherwise be counted as a second receipt by the
+    // synoptic report's amount-inclusive dedupe key.
+    const reconcileTargets = reconcileExisting ? matchedRows : changedRows;
+    const reconciledPlanPayments = reconcileTargets.length ? await syncPlanPayments(reconcileTargets, studentByCode) : 0;
     const unchanged = Math.max(0, matchedRows.length - inserted - updated);
+
+    if (matchedRows.length) {
+      // Payment-list-only workbooks have no student master, so their codes are
+      // tracked separately and only used for reconciliation/finalize guards.
+      await ImportSession.updateOne({ sessionId }, {
+        $addToSet: { feeStCodes: { $each: codes } }
+      });
+    }
 
     if (unmatchedRows.length) {
       const skippedOps = unmatchedRows.map((row) => ({
@@ -147,8 +246,11 @@ export async function POST(request: Request) {
       }
     });
 
+    const unmatchedStCodes = [...new Set(unmatchedRows.map((row) => row.stCode).filter(Boolean))];
+
     return NextResponse.json({
       ok: true,
+      reconcileExisting,
       received: rows.length,
       inserted,
       updated,
@@ -156,6 +258,8 @@ export async function POST(request: Request) {
       upserted: matchedRows.length,
       matchedFees: matchedRows.length,
       skippedUnmatchedFees: unmatchedRows.length,
+      unmatchedStCodes,
+      reconciledPlanPayments,
       orphanFees: 0,
       duplicatesMerged: deduped.conflicts.length
     });

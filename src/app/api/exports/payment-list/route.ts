@@ -101,8 +101,10 @@ export async function GET(request: Request) {
       from === to
         ? `${from.split("-").reverse().join("/")}`
         : `${from.split("-").reverse().join("/")} - ${to.split("-").reverse().join("/")}`;
+    const summaryParam = text(url.searchParams.get("summary")).toLowerCase();
+    const includeSummary = summaryParam === "1" || summaryParam === "true" || summaryParam === "yes";
 
-    const workbook = buildPaymentListWorkbook({ rows, rangeLabel });
+    const workbook = buildPaymentListWorkbook({ rows, rangeLabel, includeSummary });
     const buffer = await workbook.xlsx.writeBuffer();
     const filename = paymentListFileName({ from, to });
 

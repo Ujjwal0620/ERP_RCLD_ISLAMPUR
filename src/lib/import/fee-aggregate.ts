@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import Course from "@/models/Course";
 import FeePayment from "@/models/FeePayment";
 import Student from "@/models/Student";
@@ -47,7 +48,7 @@ export async function recalculateStudentFees(studentId: unknown): Promise<void> 
   const stCode = normalizeFeeStCode(student.stCode || student.normalizedStCode || student.studentNumber);
   const course = String(student.course || student.courseName || "");
 
-  const [imported, plan, masterTotal] = await Promise.all([
+  const [imported, planByCode, masterTotal] = await Promise.all([
     stCode
       ? FeePayment.find({ $or: [{ normalizedStCode: stCode }, { stCode: stCode }, { studentId: student._id }] })
           .select("stCode normalizedStCode mrNo normalizedMrNo financialYear paymentDate paymentDateKey amountPaid amtPaid totalAmount admissionFee installmentFee mainFeeTotal otherFees otherFeesTotal lateFinePaid course source items breakup installmentMonth paymentMode paymentMethod referenceNumber note")
@@ -55,10 +56,14 @@ export async function recalculateStudentFees(studentId: unknown): Promise<void> 
       : FeePayment.find({ studentId: student._id })
           .select("stCode normalizedStCode mrNo normalizedMrNo financialYear paymentDate paymentDateKey amountPaid amtPaid totalAmount admissionFee installmentFee mainFeeTotal otherFees otherFeesTotal lateFinePaid course source items breakup installmentMonth paymentMode paymentMethod referenceNumber note")
           .lean(),
-    stCode ? StudentFee.findOne({ stCode }).lean() : StudentFee.findOne({ studentId: student._id }).lean(),
+    stCode
+      ? StudentFee.findOne({ $or: [{ stCode }, { normalizedStCode: stCode }] }).lean()
+      : StudentFee.findOne({ studentId: student._id }).lean(),
     masterFeeForCourse(course)
   ]);
-
+  // Legacy plans sometimes carry a blank/stale stCode but still reference the
+  // student by ObjectId; always fall back so the summary includes their receipts.
+  const plan = planByCode ?? (await StudentFee.findOne({ studentId: student._id }).lean());
   const summary = buildStudentFeeSummary({
     student: {
       course,
@@ -82,9 +87,11 @@ export async function recalculateStudentFees(studentId: unknown): Promise<void> 
   });
 
   const courseFeeTotal = summary.courseFeeTotal || toNumber(student.totalFee) || toNumber(student.fee);
-  const lastRow = imported.reduce<Date | null>((latest, row) => {
-    const date = row.paymentDate ? new Date(row.paymentDate) : null;
-    return date && (!latest || date > latest) ? date : latest;
+  // Use the deduplicated receipt list (manual plan copies included) so the
+  // "last payment date" is correct even when only the plan copy exists.
+  const lastRow = summary.receipts.reduce<Date | null>((latest, receipt) => {
+    const date = receipt.paymentDate ? new Date(receipt.paymentDate) : null;
+    return date && !Number.isNaN(date.getTime()) && (!latest || date > latest) ? date : latest;
   }, null);
 
   await Promise.all([
@@ -127,13 +134,37 @@ export async function recalculateStudentFees(studentId: unknown): Promise<void> 
   ]);
 }
 
-export async function recalculateStudentFeesByStCode(stCode: unknown): Promise<void> {
+export async function recalculateStudentFeesByStCode(stCode: unknown): Promise<boolean> {
   const code = normalizeFeeStCode(stCode);
-  if (!code) return;
+  if (!code) return false;
   const student = await Student.findOne({
     $or: [{ stCode: code }, { normalizedStCode: code }, { studentNumber: code }]
   }).select("_id").lean();
-  if (student) await recalculateStudentFees(student._id);
+  if (!student) return false;
+  await recalculateStudentFees(student._id);
+  return true;
+}
+
+/**
+ * Recalculate a student's cached fee totals for a receipt that may only carry
+ * a registration code (imported payments sometimes have no `studentId`).
+ * Returns true when a student was found and recalculated.
+ */
+export async function recalculateStudentFeesForPayment(payment: {
+  studentId?: unknown;
+  stCode?: unknown;
+  normalizedStCode?: unknown;
+}): Promise<boolean> {
+  if (payment.studentId && mongoose.isValidObjectId(payment.studentId)) {
+    const exists = await Student.exists({ _id: payment.studentId });
+    if (exists) {
+      await recalculateStudentFees(payment.studentId);
+      return true;
+    }
+  }
+  const code = normalizeFeeStCode(payment.stCode || payment.normalizedStCode);
+  if (!code) return false;
+  return recalculateStudentFeesByStCode(code);
 }
 
 type BulkGroup = {

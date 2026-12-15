@@ -23,6 +23,7 @@
     "test:canonical-import": "tsx scripts/test-canonical-import.ts",
     "verify:exact-sync": "node scripts/verify-exact-sync.js",
     "test:fee-ledger": "tsx scripts/test-fee-ledger.ts",
+    "test:payment-list-import": "tsx scripts/test-payment-list-import.ts",
     "repair:ist-dates": "node scripts/repair-ist-dates.cjs",
     "sync:single-batch": "node scripts/sync-single-batch-students.mjs"
   },

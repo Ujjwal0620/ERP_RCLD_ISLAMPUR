@@ -25,6 +25,8 @@ const schema = new Schema({
   actorId: { type: Schema.Types.ObjectId, ref: "User", required: true },
   counts: { type: countsSchema, default: () => ({}) },
   stCodes: { type: [String], default: [] },
+  /** St_Codes seen only on payment rows of a fee-only workbook. */
+  feeStCodes: { type: [String], default: [] },
   startedAt: { type: Date, default: Date.now },
   completedAt: { type: Date, default: null },
   durationMs: { type: Number, default: 0 },

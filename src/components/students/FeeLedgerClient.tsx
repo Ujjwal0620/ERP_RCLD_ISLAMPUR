@@ -31,6 +31,23 @@ export type LedgerRow = {
   note?: string;
 };
 
+type EditDraft = {
+  mrNo: string;
+  paymentDate: string;
+  amountPaid: string;
+  course: string;
+  paymentMode: string;
+  installmentMonth: string;
+  note: string;
+};
+
+type ApiResponse = {
+  ok?: boolean;
+  error?: string;
+  payment?: Record<string, unknown>;
+  summary?: { totalFee?: number; totalPaid?: number; dueAmount?: number; feeStatus?: string } | null;
+};
+
 const OTHERS_HEAD_LABELS: Array<[string, keyof NonNullable<LedgerRow["otherFees"]>]> = [
   ["REG FEE", "registrationFee"],
   ["LAB CHARGE", "labCharge"],
@@ -41,17 +58,90 @@ const OTHERS_HEAD_LABELS: Array<[string, keyof NonNullable<LedgerRow["otherFees"
   ["CERTIFICATE CR", "certificateCorrection"],
 ];
 
+const EMPTY_FORM = { mrNo: "", paymentDate: "", amountPaid: "", course: "", paymentMode: "CASH" };
+
+function isEditableId(row: LedgerRow): boolean {
+  const candidate = row.feePaymentId || row.id;
+  return /^[a-f\d]{24}$/i.test(candidate);
+}
+
+function toDateInput(value: string): string {
+  const text = String(value ?? "");
+  const match = text.match(/^\d{4}-\d{2}-\d{2}/);
+  if (match) return match[0];
+  const parsed = new Date(text);
+  return Number.isNaN(parsed.getTime()) ? "" : parsed.toISOString().slice(0, 10);
+}
+
+function draftFromRow(row: LedgerRow): EditDraft {
+  return {
+    mrNo: row.mrNo ?? "",
+    paymentDate: toDateInput(row.paymentDate),
+    amountPaid: String(Number(row.amountPaid ?? 0)),
+    course: row.course ?? "",
+    paymentMode: String(row.paymentMode ?? "").toUpperCase() === "ONLINE" ? "ONLINE" : "CASH",
+    installmentMonth: row.installmentMonth ?? "",
+    note: row.note ?? "",
+  };
+}
+
+function mergeSavedPayment(row: LedgerRow, payment: Record<string, unknown>, draft: EditDraft): LedgerRow {
+  const serverBreakup = payment.breakup && typeof payment.breakup === "object"
+    ? (payment.breakup as ReceiptBreakup)
+    : null;
+  const otherFees = payment.otherFees && typeof payment.otherFees === "object"
+    ? (payment.otherFees as Record<string, number | undefined>)
+    : null;
+  // `buildFeePaymentFields` only returns the core breakup heads, so merge it
+  // over the existing row and pull the remaining heads (exam/kits/certificate)
+  // from `otherFees`. This keeps the printable receipt complete after an edit.
+  const breakup: ReceiptBreakup | undefined = serverBreakup
+    ? {
+        ...row.breakup,
+        ...serverBreakup,
+        registrationFee: otherFees?.registrationFee ?? serverBreakup.registrationFee,
+        idCardFee: otherFees?.idCard ?? serverBreakup.idCardFee,
+        labCharge: otherFees?.labCharge ?? serverBreakup.labCharge,
+        lateFine: otherFees?.lateFine ?? serverBreakup.lateFine,
+        examFee: otherFees?.examFee ?? row.breakup?.examFee ?? 0,
+        kits: otherFees?.kits ?? row.breakup?.kits ?? 0,
+        certificateCorrection: otherFees?.certificateCorrection ?? row.breakup?.certificateCorrection ?? 0,
+        other: otherFees?.legacyOther ?? serverBreakup.other ?? 0,
+      } as ReceiptBreakup
+    : row.breakup;
+  return {
+    ...row,
+    mrNo: String(payment.mrNo ?? draft.mrNo),
+    paymentDate: payment.paymentDate
+      ? new Date(String(payment.paymentDate)).toISOString()
+      : draft.paymentDate,
+    amountPaid: Number(payment.amountPaid ?? draft.amountPaid),
+    course: String(payment.course ?? draft.course),
+    paymentMode: String(payment.paymentMode ?? draft.paymentMode),
+    installmentMonth: String(payment.installmentMonth ?? draft.installmentMonth),
+    note: String(payment.note ?? draft.note),
+    admissionFee: breakup ? breakup.admissionFee : row.admissionFee,
+    installmentFee: breakup ? breakup.installment : row.installmentFee,
+    breakup,
+  };
+}
+
 export default function FeeLedgerClient({ stCode, payments, studentName = "", totalFees = 0, dueAmount = 0 }: { stCode: string; payments: LedgerRow[]; studentName?: string; totalFees?: number; dueAmount?: number }) {
   const router = useRouter();
   const [rows, setRows] = useState(payments);
   const [showAdd, setShowAdd] = useState(false);
   const [receipt, setReceipt] = useState<LedgerRow | null>(null);
   const [error, setError] = useState("");
-  const [form, setForm] = useState({ mrNo: "", paymentDate: "", amountPaid: "", course: "", paymentMode: "CASH" });
-  const [editing, setEditing] = useState<string | null>(null);
+  const [success, setSuccess] = useState("");
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [editRow, setEditRow] = useState<LedgerRow | null>(null);
+  const [editDraft, setEditDraft] = useState<EditDraft | null>(null);
+  const [deleteTargets, setDeleteTargets] = useState<LedgerRow[] | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
 
+  // Always resync with the server-rendered rows after router.refresh().
   useEffect(() => {
     setRows(payments);
     setSelected((previous) => {
@@ -62,6 +152,11 @@ export default function FeeLedgerClient({ stCode, payments, studentName = "", to
 
   const total = rows.reduce((sum, row) => sum + Number(row.amountPaid || 0), 0);
   const allSelected = useMemo(() => rows.length > 0 && rows.every((row) => selected.has(row.id)), [rows, selected]);
+
+  function clearMessages() {
+    setError("");
+    setSuccess("");
+  }
 
   function toggle(id: string) {
     setSelected((previous) => {
@@ -77,65 +172,187 @@ export default function FeeLedgerClient({ stCode, payments, studentName = "", to
   }
 
   async function addPayment() {
-    setError("");
-    const response = await fetch("/api/admin/fees", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...form, stCode, amountPaid: Number(form.amountPaid), paymentMode: form.paymentMode }) });
-    const data = await response.json().catch(() => ({})) as { ok?: boolean; error?: string; payment?: Record<string, unknown> };
-    if (!response.ok || !data.ok) { setError(data.error || "ADD_FAILED"); return; }
-    const payment = data.payment ?? {};
-    setRows((current) => [{ id: String(payment._id ?? ""), feePaymentId: String(payment._id ?? ""), mrNo: form.mrNo, paymentDate: form.paymentDate, amountPaid: Number(form.amountPaid), course: form.course, source: "Manual" }, ...current]);
-    setShowAdd(false);
-    setForm({ mrNo: "", paymentDate: "", amountPaid: "", course: "", paymentMode: "CASH" });
-    router.refresh();
-  }
-
-  async function saveEdit(row: LedgerRow) {
-    const response = await fetch(`/api/admin/fees/${row.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mrNo: row.mrNo, amountPaid: row.amountPaid, paymentDate: row.paymentDate, course: row.course }) });
-    if (!response.ok) { setError("UPDATE_FAILED"); return; }
-    setEditing(null);
-    router.refresh();
-  }
-
-  async function deleteRows(targets: LedgerRow[]) {
-    if (!targets.length) return;
-    if (!window.confirm(`Delete ${targets.length} fee receipt${targets.length === 1 ? "" : "s"}? The course dues will be recalculated.`)) return;
-    setDeleting(true);
-    setError("");
+    clearMessages();
+    const amount = Number(form.amountPaid);
+    if (!form.mrNo.trim() || !form.paymentDate || !Number.isFinite(amount) || amount <= 0) {
+      setError("Enter an MR No., payment date and an amount greater than zero.");
+      return;
+    }
+    setBusyId("add");
     try {
-      const response = await fetch("/api/admin/fees/bulk-delete", {
+      const response = await fetch("/api/admin/fees", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...form, stCode, amountPaid: amount, paymentMode: form.paymentMode }),
+      });
+      const data = (await response.json().catch(() => ({}))) as ApiResponse;
+      if (!response.ok || !data.ok) {
+        setError(data.error || "Could not save this payment.");
+        return;
+      }
+      const payment = data.payment ?? {};
+      setRows((current) => [{
+        id: String(payment._id ?? ""),
+        feePaymentId: String(payment._id ?? ""),
+        mrNo: String(payment.mrNo ?? form.mrNo),
+        paymentDate: String(payment.paymentDate ?? form.paymentDate),
+        amountPaid: Number(payment.amountPaid ?? amount),
+        course: String(payment.course ?? form.course),
+        source: "Manual",
+        paymentMode: String(payment.paymentMode ?? form.paymentMode),
+      }, ...current]);
+      setShowAdd(false);
+      setForm(EMPTY_FORM);
+      setSuccess("Payment added and student balance recalculated.");
+      router.refresh();
+    } catch {
+      setError("Network error while saving the payment. Please retry.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  function beginEdit(row: LedgerRow) {
+    clearMessages();
+    setEditRow(row);
+    setEditDraft(draftFromRow(row));
+  }
+
+  function cancelEdit() {
+    setEditRow(null);
+    setEditDraft(null);
+  }
+
+  async function saveEdit() {
+    if (!editRow || !editDraft) return;
+    const amount = Number(editDraft.amountPaid);
+    if (!editDraft.mrNo.trim()) {
+      setError("MR number is required for a fee receipt.");
+      return;
+    }
+    if (!editDraft.paymentDate) {
+      setError("Choose a valid payment date.");
+      return;
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setError("Amount must be greater than zero.");
+      return;
+    }
+
+    const row = editRow;
+    const draft = editDraft;
+    setBusyId(row.id);
+    clearMessages();
+    try {
+      const target = row.feePaymentId || row.id;
+      const response = await fetch(`/api/admin/fees/${encodeURIComponent(target)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          stCode,
-          receipts: targets.map((row) => ({ feePaymentId: row.feePaymentId || "", planPaymentId: row.planPaymentId || "", mrNo: row.mrNo })),
+          mrNo: draft.mrNo,
+          paymentDate: draft.paymentDate,
+          amountPaid: amount,
+          course: draft.course,
+          paymentMode: draft.paymentMode,
+          installmentMonth: draft.installmentMonth,
+          note: draft.note,
         }),
       });
-      const data = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-      if (!response.ok || !data.ok) throw new Error(data.error || "DELETE_FAILED");
+      const data = (await response.json().catch(() => ({}))) as ApiResponse;
+      if (!response.ok || !data.ok) {
+        setError(data.error || "Could not update this payment. The original values are unchanged.");
+        return;
+      }
+      const payment = data.payment ?? {};
+      setRows((current) => current.map((item) => (item.id === row.id ? mergeSavedPayment(item, payment, draft) : item)));
+      setEditRow(null);
+      setEditDraft(null);
+      setSuccess("Payment updated and student balance recalculated.");
+      router.refresh();
+    } catch {
+      setError("Network error while updating the payment. The original values are unchanged.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  function requestDelete(targets: LedgerRow[]) {
+    if (!targets.length) return;
+    clearMessages();
+    setDeleteTargets(targets);
+  }
+
+  async function confirmDelete() {
+    if (!deleteTargets?.length) return;
+    const targets = deleteTargets;
+    setDeleting(true);
+    clearMessages();
+    try {
+      if (targets.length === 1) {
+        const row = targets[0];
+        const target = row.feePaymentId || row.id;
+        const response = await fetch(`/api/admin/fees/${encodeURIComponent(target)}`, { method: "DELETE" });
+        const data = (await response.json().catch(() => ({}))) as ApiResponse;
+        if (!response.ok || !data.ok) {
+          setError(data.error || "Could not delete this payment. Nothing was removed.");
+          return;
+        }
+      } else {
+        const response = await fetch("/api/admin/fees/bulk-delete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            stCode,
+            receipts: targets.map((row) => ({
+              feePaymentId: row.feePaymentId || "",
+              planPaymentId: row.planPaymentId || "",
+              mrNo: row.mrNo,
+            })),
+          }),
+        });
+        const data = (await response.json().catch(() => ({}))) as ApiResponse;
+        if (!response.ok || !data.ok) {
+          setError(data.error || "Could not delete the selected payments. Nothing was removed.");
+          return;
+        }
+      }
+
       const removed = new Set(targets.map((row) => row.id));
       setRows((current) => current.filter((row) => !removed.has(row.id)));
       setSelected((current) => new Set([...current].filter((id) => !removed.has(id))));
       setReceipt(null);
+      setEditRow(null);
+      setEditDraft(null);
+      setDeleteTargets(null);
+      setSuccess(
+        targets.length === 1
+          ? "Payment deleted and student balance recalculated."
+          : `${targets.length} payments deleted and student balances recalculated.`,
+      );
       router.refresh();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "DELETE_FAILED");
+    } catch {
+      setError("Network error while deleting the payment. Nothing was removed.");
     } finally {
       setDeleting(false);
     }
   }
 
+  const singleDelete = deleteTargets?.length === 1 ? deleteTargets[0] : null;
+
   return <div className="fee-ledger">
     <div className="fee-ledger-head">
       <h3>Complete Fees Ledger</h3>
-      <button type="button" className="primary-action" onClick={() => setShowAdd(true)}>Add Fee Payment</button>
+      <button type="button" className="primary-action" onClick={() => { clearMessages(); setShowAdd(true); }}>Add Fee Payment</button>
     </div>
-    {error && <p className="form-error">{error}</p>}
+    {error && <p className="form-error" role="alert">{error}</p>}
+    {success && <p className="form-success" role="status">{success}</p>}
     {rows.length === 0 ? (
-      <div className="notice-panel"><b>No fee payments mapped</b><p>No receipts found for registration number {stCode}.</p><button type="button" className="primary-action" onClick={() => setShowAdd(true)}>Add First Fee Payment</button></div>
+      <div className="notice-panel"><b>No fee payments mapped</b><p>No receipts found for registration number {stCode}.</p><button type="button" className="primary-action" onClick={() => { clearMessages(); setShowAdd(true); }}>Add First Fee Payment</button></div>
     ) : (
       <>
         <div className="student-bulk-bar">
           <span>{selected.size ? `${selected.size} receipt${selected.size === 1 ? "" : "s"} selected` : "Select receipts to delete multiple at once"}</span>
-          <button type="button" className="secondary-action danger-action" disabled={deleting || selected.size === 0} onClick={() => void deleteRows(rows.filter((row) => selected.has(row.id)))}>
+          <button type="button" className="secondary-action danger-action" disabled={deleting || selected.size === 0} onClick={() => requestDelete(rows.filter((row) => selected.has(row.id)))}>
             {deleting ? "Deleting…" : `Delete selected${selected.size ? ` (${selected.size})` : ""}`}
           </button>
         </div>
@@ -146,16 +363,20 @@ export default function FeeLedgerClient({ stCode, payments, studentName = "", to
         {rows.map((row, index) => <tr key={row.id || `${row.mrNo}-${index}`} className={selected.has(row.id) ? "selected-row" : undefined}>
           <td><input type="checkbox" aria-label={`Select receipt ${row.mrNo || index + 1}`} checked={selected.has(row.id)} onChange={() => toggle(row.id)} /></td>
           <td className="tabular-nums">{index + 1}</td>
-          <td className="tabular-nums">{editing === row.id ? <input value={row.mrNo} onChange={(event) => setRows((current) => current.map((item) => item.id === row.id ? { ...item, mrNo: event.target.value } : item))} /> : row.mrNo || "—"}</td>
-          <td className="tabular-nums">{editing === row.id ? <input type="date" value={String(row.paymentDate).slice(0, 10)} onChange={(event) => setRows((current) => current.map((item) => item.id === row.id ? { ...item, paymentDate: event.target.value } : item))} /> : formatDate(row.paymentDate)}</td>
+          <td className="tabular-nums">{row.mrNo || "—"}</td>
+          <td className="tabular-nums">{formatDate(row.paymentDate)}</td>
           <td className="tabular-nums">{formatINR(row.breakup?.admissionFee ?? row.admissionFee ?? 0)}</td>
           <td className="tabular-nums">{formatINR(row.breakup?.installment ?? row.installmentFee ?? 0)}</td>
           <td className="tabular-nums" title={row.otherFees ? OTHERS_HEAD_LABELS.map(([label, key]) => `${label}: ${row.otherFees?.[key] ?? 0}`).join(" · ") : undefined}>{formatINR(row.breakup ? (row.breakup.registrationFee ?? 0) + (row.breakup.labCharge ?? 0) + (row.breakup.lateFine ?? 0) + (row.breakup.idCardFee ?? 0) + (row.breakup.examFee ?? 0) + (row.breakup.kits ?? 0) + (row.breakup.certificateCorrection ?? 0) + (row.breakup.other ?? 0) : row.otherFeesTotal ?? 0)}</td>
-          <td className="tabular-nums">{editing === row.id ? <input type="number" value={row.amountPaid} onChange={(event) => setRows((current) => current.map((item) => item.id === row.id ? { ...item, amountPaid: Number(event.target.value) } : item))} /> : formatINR(row.amountPaid)}</td>
+          <td className="tabular-nums">{formatINR(row.amountPaid)}</td>
           <td><span className="status-pill" title={row.transactionId ? `Transaction ID / UTR: ${row.transactionId}` : undefined}>{row.paymentMode || "—"}</span></td>
           <td>{row.course || "—"}</td>
           <td><span className="status-pill">{row.source}</span></td>
-          <td><div className="id-row-action">{editing === row.id ? <><button type="button" className="table-link" onClick={() => void saveEdit(row)}>Save</button><button type="button" className="table-link" onClick={() => setEditing(null)}>Cancel</button></> : <><button type="button" className="table-link" onClick={() => setReceipt(row)}>Print Receipt</button>{row.feePaymentId && <button type="button" className="table-link" onClick={() => setEditing(row.id)}>Edit</button>}<button type="button" className="table-link" disabled={deleting} onClick={() => void deleteRows([row])}>Delete</button></>}</div></td>
+          <td><div className="id-row-action">
+            <button type="button" className="table-link" onClick={() => setReceipt(row)}>Print Receipt</button>
+            {isEditableId(row) && <button type="button" className="table-link" disabled={busyId === row.id || deleting} onClick={() => beginEdit(row)}>{busyId === row.id ? "Saving…" : "Edit"}</button>}
+            <button type="button" className="table-link" disabled={deleting} onClick={() => requestDelete([row])}>{deleting && deleteTargets?.some((target) => target.id === row.id) ? "Deleting…" : "Delete"}</button>
+          </div></td>
         </tr>)}
       </tbody><tfoot><tr><th colSpan={7}>Grand total paid</th><th className="tabular-nums">{formatINR(total)}</th><th colSpan={4}>{rows.length} receipt{rows.length === 1 ? "" : "s"}</th></tr></tfoot></table></div>
       </>
@@ -165,11 +386,36 @@ export default function FeeLedgerClient({ stCode, payments, studentName = "", to
       <div className="student-form-grid">
         <label className="student-filter-field"><span>MR No</span><input value={form.mrNo} onChange={(event) => setForm({ ...form, mrNo: event.target.value })} /></label>
         <label className="student-filter-field"><span>Payment date</span><input type="date" value={form.paymentDate} onChange={(event) => setForm({ ...form, paymentDate: event.target.value })} /></label>
-        <label className="student-filter-field"><span>Amount (₹)</span><input type="number" value={form.amountPaid} onChange={(event) => setForm({ ...form, amountPaid: event.target.value })} /></label>
+        <label className="student-filter-field"><span>Amount (₹)</span><input type="number" min="0" value={form.amountPaid} onChange={(event) => setForm({ ...form, amountPaid: event.target.value })} /></label>
         <label className="student-filter-field"><span>Course</span><input value={form.course} onChange={(event) => setForm({ ...form, course: event.target.value })} /></label>
         <label className="student-filter-field"><span>Mode</span><select value={form.paymentMode} onChange={(event) => setForm({ ...form, paymentMode: event.target.value })}><option value="CASH">CASH</option><option value="ONLINE">ONLINE</option></select></label>
       </div>
-      <div className="form-actions"><button type="button" className="primary-action" onClick={() => void addPayment()}>Save payment</button><button type="button" className="secondary-action" onClick={() => setShowAdd(false)}>Cancel</button></div>
+      <div className="form-actions"><button type="button" className="primary-action" disabled={busyId === "add"} onClick={() => void addPayment()}>{busyId === "add" ? "Saving…" : "Save payment"}</button><button type="button" className="secondary-action" onClick={() => setShowAdd(false)}>Cancel</button></div>
+    </div></div>}
+
+    {editRow && editDraft && <div className="id-modal-backdrop"><div className="id-modal"><div className="erp-card-head"><h3>Edit fee payment</h3><button type="button" className="id-modal-close" onClick={cancelEdit}>×</button></div>
+      <div className="student-form-grid">
+        <label className="student-filter-field"><span>MR No</span><input value={editDraft.mrNo} onChange={(event) => setEditDraft({ ...editDraft, mrNo: event.target.value })} /></label>
+        <label className="student-filter-field"><span>Payment date</span><input type="date" value={editDraft.paymentDate} onChange={(event) => setEditDraft({ ...editDraft, paymentDate: event.target.value })} /></label>
+        <label className="student-filter-field"><span>Amount (₹)</span><input type="number" min="0" value={editDraft.amountPaid} onChange={(event) => setEditDraft({ ...editDraft, amountPaid: event.target.value })} /></label>
+        <label className="student-filter-field"><span>Course</span><input value={editDraft.course} onChange={(event) => setEditDraft({ ...editDraft, course: event.target.value })} /></label>
+        <label className="student-filter-field"><span>Payment mode</span><select value={editDraft.paymentMode} onChange={(event) => setEditDraft({ ...editDraft, paymentMode: event.target.value })}><option value="CASH">CASH</option><option value="ONLINE">ONLINE</option></select></label>
+        <label className="student-filter-field"><span>Installment month</span><input placeholder="YYYY-MM" value={editDraft.installmentMonth} onChange={(event) => setEditDraft({ ...editDraft, installmentMonth: event.target.value })} /></label>
+        <label className="student-filter-field form-full"><span>Note</span><input value={editDraft.note} onChange={(event) => setEditDraft({ ...editDraft, note: event.target.value })} /></label>
+      </div>
+      <div className="form-actions"><button type="button" className="primary-action" disabled={busyId === editRow.id} onClick={() => void saveEdit()}>{busyId === editRow.id ? "Saving…" : "Save changes"}</button><button type="button" className="secondary-action" disabled={busyId === editRow.id} onClick={cancelEdit}>Cancel</button></div>
+    </div></div>}
+
+    {deleteTargets && deleteTargets.length > 0 && <div className="id-modal-backdrop"><div className="id-modal"><div className="erp-card-head"><h3>Delete fee payment</h3><button type="button" className="id-modal-close" onClick={() => setDeleteTargets(null)}>×</button></div>
+      {singleDelete ? (
+        <p>Delete payment receipt <b>{singleDelete.mrNo || "—"}</b> of <b>{formatINR(singleDelete.amountPaid)}</b> dated <b>{formatDate(singleDelete.paymentDate)}</b>? The student&apos;s total paid and due balance will be recalculated automatically.</p>
+      ) : (
+        <div>
+          <p>Delete {deleteTargets.length} selected fee receipts? The student&apos;s total paid and due balance will be recalculated automatically.</p>
+          <ul>{deleteTargets.map((row) => <li key={row.id}>{row.mrNo || "—"} · {formatINR(row.amountPaid)} · {formatDate(row.paymentDate)}</li>)}</ul>
+        </div>
+      )}
+      <div className="form-actions"><button type="button" className="secondary-action danger-action" disabled={deleting} onClick={() => void confirmDelete()}>{deleting ? "Deleting…" : "Delete payment"}</button><button type="button" className="secondary-action" disabled={deleting} onClick={() => setDeleteTargets(null)}>Cancel</button></div>
     </div></div>}
 
     {receipt && <div className="id-modal-backdrop"><div className="id-modal"><div className="erp-card-head"><h3>Fee receipt</h3><button type="button" className="id-modal-close" onClick={() => setReceipt(null)}>×</button></div>

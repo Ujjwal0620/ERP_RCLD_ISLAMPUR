@@ -42,15 +42,30 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, cancelled: true });
     }
 
-    const importedCodes = [...new Set((session.stCodes ?? []).map(String).filter(Boolean))];
+    const studentCodes = [...new Set((session.stCodes ?? []).map(String).filter(Boolean))];
+    const feeCodes = [...new Set((session.feeStCodes ?? []).map(String).filter(Boolean))];
+    const importedCodes = [...new Set([...studentCodes, ...feeCodes])];
     const expectedStudents = Number(session.counts?.studentRows ?? 0);
     const expectedFees = Number(session.counts?.feeRows ?? 0);
     const unmatchedSkipped = Number(session.counts?.unmatchedFeesSkipped ?? 0);
-    if (!importedCodes.length || importedCodes.length < expectedStudents) throw new Error("SYNC_GUARD_STUDENT_ROWS_INCOMPLETE");
-    const importedFeeCount = await FeePayment.countDocuments({
-      $or: [{ stCode: { $in: importedCodes } }, { normalizedStCode: { $in: importedCodes } }]
-    });
-    if (importedFeeCount < Math.max(0, expectedFees - unmatchedSkipped)) throw new Error("SYNC_GUARD_FEE_ROWS_INCOMPLETE");
+    // SYNC deletes every student absent from the workbook. A payment-list-only
+    // workbook has no student master, so it must never run in SYNC mode.
+    if (session.mode === "SYNC" && expectedStudents === 0) {
+      throw new Error("SYNC_GUARD_STUDENT_SHEET_REQUIRED");
+    }
+    // Only students from the master sheet count towards this guard; fee-only
+    // codes are tracked in `feeStCodes` and must not inflate the student count.
+    if (expectedStudents > 0 && (!studentCodes.length || studentCodes.length < expectedStudents)) {
+      throw new Error("SYNC_GUARD_STUDENT_ROWS_INCOMPLETE");
+    }
+    const importedFeeCount = importedCodes.length
+      ? await FeePayment.countDocuments({
+          $or: [{ stCode: { $in: importedCodes } }, { normalizedStCode: { $in: importedCodes } }]
+        })
+      : 0;
+    if (importedCodes.length && importedFeeCount < Math.max(0, expectedFees - unmatchedSkipped)) {
+      throw new Error("SYNC_GUARD_FEE_ROWS_INCOMPLETE");
+    }
 
     const locked = await ImportSession.findOneAndUpdate(
       { _id: session._id, status: { $in: ["RUNNING", "PAUSED"] } },

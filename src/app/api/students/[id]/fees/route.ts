@@ -4,6 +4,7 @@ import { requirePermission } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
 import { buildStudentFeeSummary, normalizeFeeStCode, normalizeReceiptNo } from "@/lib/fees/student-fee-summary";
 import { buildFeePaymentFields, normalizePaymentMode } from "@/lib/fees/fee-ledger";
+import { updatePaymentReceipt } from "@/lib/fees/payment-mutation";
 import { toMonthKey } from "@/lib/feeCalculations";
 import { recalculateStudentFees } from "@/lib/import/fee-aggregate";
 import { parseSafeDate } from "@/lib/import/canonical";
@@ -221,6 +222,23 @@ export async function POST(request: Request, { params }: Params) {
 
     const body = await request.json().catch(() => ({})) as Record<string, unknown>;
     const action = String(body.action ?? (body.courseFeeTotal !== undefined || body.discount !== undefined || body.installmentCount !== undefined ? "plan" : "payment"));
+
+    // Editing an existing receipt: update by its id in both stores instead of
+    // creating a duplicate when the MR No. (or any other field) changed.
+    const paymentId = String(body.paymentId ?? body.receiptId ?? "").trim();
+    if (paymentId) {
+      const result = await updatePaymentReceipt({ id: paymentId, body });
+      if (!result.ok) {
+        return NextResponse.json({ ok: false, error: result.error }, { status: result.status });
+      }
+      return NextResponse.json({
+        ok: true,
+        payment: result.payment,
+        receipt: result.payment,
+        summary: result.summary,
+      });
+    }
+
     const stCode = resolveStudentFeeCode(student as unknown as Record<string, unknown> & { _id: unknown });
     const course = String(body.course || student.course || student.courseName || "");
     const masterTotal = await masterTotalForCourse(course);

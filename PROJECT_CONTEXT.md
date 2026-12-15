@@ -94,10 +94,10 @@ The exact route, page, model, component, library, script and environment-variabl
 > **Auto-generated inventory — do not edit this block by hand.**
 > Run `npm run context:update` after adding or removing routes, models, pages, components, scripts, or environment variables. `npm run context:check` fails when this block is stale.
 
-- **Source commit:** `9b3330f` (branch `main`)
-- **Generated at:** `2026-12-12T07:51:30.316Z`
+- **Source commit:** `9479f47` (branch `main`)
+- **Generated at:** `2026-12-14T09:08:01.198Z`
 - **Package:** `rcld-islampur-erp@0.2.0` · Node `>=20.9.0`
-- **Source size:** 297 files / 44,855 lines under `src/`; 18 docs; 5 scripts.
+- **Source size:** 299 files / 46,864 lines under `src/`; 18 docs; 6 scripts.
 
 ### Stack (from package.json)
 
@@ -316,7 +316,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | SynopticOfficeTarget | Mongoose default | `src/models/SynopticOfficeTarget.ts` |
 | User | Mongoose default | `src/models/User.ts` |
 
-### Server Libraries & Feature Modules (52)
+### Server Libraries & Feature Modules (54)
 
 - `src/features/batches/print/printBatchSheet.ts`
 - `src/features/reports/printSynopticReport.ts`
@@ -345,6 +345,7 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/lib/fees/batch-student-fee.ts`
 - `src/lib/fees/fee-ledger.ts`
 - `src/lib/fees/institute-fees.ts`
+- `src/lib/fees/payment-mutation.ts`
 - `src/lib/fees/student-fee-ledger.ts`
 - `src/lib/fees/student-fee-summary.ts`
 - `src/lib/format.ts`
@@ -355,6 +356,7 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/lib/import/canonical.ts`
 - `src/lib/import/fee-aggregate.ts`
 - `src/lib/import/import-field-guard.ts`
+- `src/lib/import/payment-list-headers.ts`
 - `src/lib/import/photo-name.ts`
 - `src/lib/import/student-import.ts`
 - `src/lib/import/workbook.ts`
@@ -457,7 +459,7 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/instrumentation.ts`
 - `src/middleware.ts`
 
-### Scripts (5)
+### Scripts (6)
 
 | File | NPM entry point |
 | --- | --- |
@@ -465,9 +467,10 @@ The exact route, page, model, component, library, script and environment-variabl
 | scripts/repair-ist-dates.cjs | npm run repair:ist-dates |
 | scripts/sync-single-batch-students.mjs | npm run sync:single-batch |
 | scripts/test-fee-ledger.ts | npm run test:fee-ledger |
+| scripts/test-payment-list-import.ts | npm run test:payment-list-import |
 | scripts/update-project-context.mjs | npm run predev, npm run prebuild, npm run context:update, npm run context:check |
 
-### NPM Scripts (19)
+### NPM Scripts (20)
 
 | Script | Command |
 | --- | --- |
@@ -488,6 +491,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | test:canonical-import | `tsx scripts/test-canonical-import.ts` |
 | verify:exact-sync | `node scripts/verify-exact-sync.js` |
 | test:fee-ledger | `tsx scripts/test-fee-ledger.ts` |
+| test:payment-list-import | `tsx scripts/test-payment-list-import.ts` |
 | repair:ist-dates | `node scripts/repair-ist-dates.cjs` |
 | sync:single-batch | `node scripts/sync-single-batch-students.mjs` |
 
@@ -510,10 +514,8 @@ The exact route, page, model, component, library, script and environment-variabl
 - `SUPER_ADMIN_NAME`
 - `SUPER_ADMIN_PASSWORD`
 
-### Destructive / record-deleting API routes (10)
+### Destructive / record-deleting API routes (8)
 
-- `DELETE, PATCH, PUT /api/admin/fees/:id` — `src/app/api/admin/fees/[id]/route.ts`
-- `POST /api/admin/fees/bulk-delete` — `src/app/api/admin/fees/bulk-delete/route.ts`
 - `POST /api/auth/login` — `src/app/api/auth/login/route.ts`
 - `DELETE, GET, PATCH, PUT /api/batches/:id` — `src/app/api/batches/[id]/route.ts`
 - `POST /api/import/session/finalize` — `src/app/api/import/session/finalize/route.ts`

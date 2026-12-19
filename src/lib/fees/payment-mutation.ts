@@ -445,6 +445,10 @@ export async function updatePaymentReceipt(input: {
     body.amtPaid !== undefined ||
     body.totalAmount !== undefined;
   const itemsProvided = Array.isArray(body.items) && body.items.length > 0;
+  const headsProvided =
+    body.admissionFee !== undefined ||
+    body.installmentFee !== undefined ||
+    body.otherFees !== undefined;
 
   let structured = false;
   let items: LedgerFeeItem[] = [];
@@ -455,6 +459,73 @@ export async function updatePaymentReceipt(input: {
     if (!items.length) {
       return { ok: false, status: 400, error: "Add at least one fee item with a positive amount." };
     }
+    structured = true;
+  } else if (headsProvided) {
+    // Section-by-section edit: rebuild canonical items from explicit heads.
+    // Preserve any legacy/non-standard "other" heads already stored on the
+    // receipt (e.g. PROSPECTUS/ROYALTY/MCA/DROP-OUT BACK/CERTIFICATE/custom)
+    // when the caller does not explicitly provide them, so editing one head
+    // never silently wipes unrelated historical accounting data.
+    const existing = normalizeFeePayment(base, { legacyFallback: "other" });
+    const otherInput = (body.otherFees && typeof body.otherFees === "object" && !Array.isArray(body.otherFees))
+      ? { ...(body.otherFees as Record<string, unknown>) }
+      : {};
+    if (otherInput.legacyOther === undefined && existing.otherFees.legacyOther > 0) {
+      // Keep legacyOther unless caller sent an explicit replacement.
+      otherInput.legacyOther = existing.otherFees.legacyOther;
+    }
+    // Also preserve custom item rows whose purpose maps to "Other" bucket but is
+    // not one of the 7 standard heads (legacy imported labels).
+    const preservedLegacyItems = (existing.items || []).filter((item) => {
+      const p = String(item.purpose || "").toUpperCase();
+      const standard = new Set(["ADMISSION FEE","INSTALLMENT","COURSE FEE","TUITION FEE","REGISTRATION FEE","LAB CHARGE","LATE FINE","ID CARD FEE","EXAM FEE","KITS","CERTIFICATE CORRECTION","OTHER"]);
+      return !standard.has(p) && item.amount > 0;
+    }).map((item) => ({ ...item, installmentMonth: item.installmentMonth || nextMonth }));
+
+    fields = buildFeePaymentFields({
+      admissionFee: body.admissionFee !== undefined ? body.admissionFee : existing.admissionFee,
+      installmentFee: body.installmentFee !== undefined ? body.installmentFee : existing.installmentFee,
+      otherFees: otherInput,
+      paymentDate: nextDate,
+      paymentDateKey: istDateKey(nextDate),
+      paymentMode: modeProvided ? body.paymentMode ?? body.paymentMethod : base.paymentMode,
+      installmentMonth: nextMonth,
+      legacyFallback: "other",
+    });
+    // Merge preserved legacy custom items (non-standard labels) if any and not
+    // already represented by legacyOther amount.
+    if (preservedLegacyItems.length > 0) {
+      const hasLegacyOtherAmount = Number(fields.otherFees.legacyOther || 0) > 0;
+      const legacyAlreadyInItems = fields.items.some((it) => String(it.purpose).toUpperCase() === "OTHER" && it.amount > 0);
+      if (hasLegacyOtherAmount && !legacyAlreadyInItems) {
+        // keep as-is; buildFeePaymentFields already emitted an Other item.
+      } else if (!hasLegacyOtherAmount) {
+        // no legacyOther amount but we had custom items - re-add them
+        for (const li of preservedLegacyItems) {
+          fields.items.push(li as LedgerFeeItem);
+          fields.otherFees.legacyOther = round2(Number(fields.otherFees.legacyOther || 0) + Number(li.amount || 0));
+          fields.otherFeesTotal = round2(Number(fields.otherFeesTotal || 0) + Number(li.amount || 0));
+        }
+      }
+    }
+    const total = round2(fields.mainFeeTotal + fields.otherFeesTotal);
+    if (total <= 0) {
+      return { ok: false, status: 400, error: "Total receipt amount must be greater than zero." };
+    }
+    // Rebuild with final total so amountPaid/amtPaid/totalAmount are consistent.
+    fields = buildFeePaymentFields({
+      admissionFee: fields.admissionFee,
+      installmentFee: fields.installmentFee,
+      otherFees: fields.otherFees,
+      amountPaid: total,
+      items: fields.items,
+      paymentDate: nextDate,
+      paymentDateKey: istDateKey(nextDate),
+      paymentMode: modeProvided ? body.paymentMode ?? body.paymentMethod : base.paymentMode,
+      installmentMonth: nextMonth,
+      legacyFallback: "other",
+    });
+    items = fields.items;
     structured = true;
   } else if (amountProvided) {
     const requested = round2(
@@ -487,7 +558,7 @@ export async function updatePaymentReceipt(input: {
     structured = true;
   }
 
-  if (structured) {
+  if (structured && !fields) {
     const total = round2(items.reduce((sum, item) => sum + item.amount, 0));
     fields = buildFeePaymentFields({
       amountPaid: total,

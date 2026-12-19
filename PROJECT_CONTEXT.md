@@ -94,10 +94,10 @@ The exact route, page, model, component, library, script and environment-variabl
 > **Auto-generated inventory — do not edit this block by hand.**
 > Run `npm run context:update` after adding or removing routes, models, pages, components, scripts, or environment variables. `npm run context:check` fails when this block is stale.
 
-- **Source commit:** `24e2651` (branch `main`)
-- **Generated at:** `2026-12-15T07:33:00.767Z`
+- **Source commit:** `60cd875` (branch `main`)
+- **Generated at:** `2026-12-19T06:58:55.957Z`
 - **Package:** `rcld-islampur-erp@0.2.0` · Node `>=20.9.0`
-- **Source size:** 312 files / 50,180 lines under `src/`; 18 docs; 6 scripts.
+- **Source size:** 313 files / 50,595 lines under `src/`; 18 docs; 6 scripts.
 
 ### Stack (from package.json)
 
@@ -384,7 +384,7 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/lib/voice/routes-catalog.ts`
 - `src/lib/voice/types.ts`
 
-### Client / Shared Components (74)
+### Client / Shared Components (75)
 
 - `src/components/BrandLogo.tsx`
 - `src/components/GlobalQuickSearch.tsx`
@@ -417,6 +417,7 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/components/employees/EmployeeProfile.tsx`
 - `src/components/employees/employee-form-data.ts`
 - `src/components/employees/employee-types.ts`
+- `src/components/fees/EditFeeEntryModal.tsx`
 - `src/components/id-card/IdCardIssueClient.tsx`
 - `src/components/id-card/IdCardModalButton.tsx`
 - `src/components/id-card/StudentICardsClient.tsx`

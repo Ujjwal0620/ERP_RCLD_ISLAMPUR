@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { formatDate, formatINR } from "@/lib/format";
 import FeeReceiptSheet, { type FeeReceiptData } from "@/components/students/FeeReceiptSheet";
 import { printFeeReceipt } from "@/components/students/FeeReceiptWorkspace";
+import EditFeeEntryModal, { type EditableFeeRow } from "@/components/fees/EditFeeEntryModal";
 
 type ReceiptBreakup = FeeReceiptData["breakup"];
 
@@ -21,7 +22,7 @@ export type LedgerRow = {
   source: string;
   admissionFee?: number;
   installmentFee?: number;
-  otherFees?: { registrationFee: number; labCharge: number; lateFine: number; idCard: number; examFee: number; kits: number; certificateCorrection: number };
+  otherFees?: { registrationFee: number; labCharge: number; lateFine: number; idCard: number; examFee: number; kits: number; certificateCorrection: number; legacyOther?: number };
   otherFeesTotal?: number;
   breakup?: ReceiptBreakup;
   installmentMonth?: string;
@@ -40,6 +41,14 @@ type EditDraft = {
   installmentMonth: string;
   note: string;
 };
+
+function toRowEditable(row: LedgerRow, stCode: string, studentName: string): EditableFeeRow {
+  return {
+    ...row,
+    stCode,
+    studentName,
+  };
+}
 
 type ApiResponse = {
   ok?: boolean;
@@ -223,24 +232,22 @@ export default function FeeLedgerClient({ stCode, payments, studentName = "", to
     setEditDraft(null);
   }
 
-  async function saveEdit() {
-    if (!editRow || !editDraft) return;
-    const amount = Number(editDraft.amountPaid);
-    if (!editDraft.mrNo.trim()) {
-      setError("MR number is required for a fee receipt.");
-      return;
-    }
-    if (!editDraft.paymentDate) {
-      setError("Choose a valid payment date.");
-      return;
-    }
-    if (!Number.isFinite(amount) || amount <= 0) {
-      setError("Amount must be greater than zero.");
-      return;
-    }
-
+  async function saveEdit(payload: Record<string, unknown>) {
+    if (!editRow) return;
     const row = editRow;
-    const draft = editDraft;
+    const draft: EditDraft = {
+      mrNo: String(payload.mrNo ?? row.mrNo ?? ""),
+      paymentDate: String(payload.paymentDate ?? toDateInput(row.paymentDate) ?? ""),
+      amountPaid: String(
+        Number(payload.admissionFee ?? 0) +
+        Number(payload.installmentFee ?? 0) +
+        Object.values((payload.otherFees as Record<string, unknown>) || {}).reduce<number>((s, v) => s + (Number(v) || 0), 0)
+      ),
+      course: String(payload.course ?? row.course ?? ""),
+      paymentMode: String(payload.paymentMode ?? row.paymentMode ?? "CASH"),
+      installmentMonth: String(payload.installmentMonth ?? row.installmentMonth ?? ""),
+      note: String(payload.note ?? row.note ?? ""),
+    };
     setBusyId(row.id);
     clearMessages();
     try {
@@ -248,15 +255,7 @@ export default function FeeLedgerClient({ stCode, payments, studentName = "", to
       const response = await fetch(`/api/admin/fees/${encodeURIComponent(target)}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mrNo: draft.mrNo,
-          paymentDate: draft.paymentDate,
-          amountPaid: amount,
-          course: draft.course,
-          paymentMode: draft.paymentMode,
-          installmentMonth: draft.installmentMonth,
-          note: draft.note,
-        }),
+        body: JSON.stringify(payload),
       });
       const data = (await response.json().catch(() => ({}))) as ApiResponse;
       if (!response.ok || !data.ok) {
@@ -264,7 +263,57 @@ export default function FeeLedgerClient({ stCode, payments, studentName = "", to
         return;
       }
       const payment = data.payment ?? {};
-      setRows((current) => current.map((item) => (item.id === row.id ? mergeSavedPayment(item, payment, draft) : item)));
+      // Optimistic merge: prefer server response but also reflect the sent head breakdown
+      // so the row shows section-level changes immediately.
+      const other = (payload.otherFees || {}) as Record<string, number>;
+      const mergedLocal: LedgerRow = {
+        ...row,
+        mrNo: draft.mrNo,
+        paymentDate: draft.paymentDate,
+        amountPaid: Number(draft.amountPaid),
+        course: draft.course,
+        paymentMode: draft.paymentMode,
+        installmentMonth: draft.installmentMonth,
+        note: draft.note,
+        admissionFee: Number(payload.admissionFee ?? 0),
+        installmentFee: Number(payload.installmentFee ?? 0),
+        otherFees: {
+          registrationFee: Number(other.registrationFee ?? 0),
+          labCharge: Number(other.labCharge ?? 0),
+          lateFine: Number(other.lateFine ?? 0),
+          idCard: Number(other.idCard ?? 0),
+          examFee: Number(other.examFee ?? 0),
+          kits: Number(other.kits ?? 0),
+          certificateCorrection: Number(other.certificateCorrection ?? 0),
+          legacyOther: Number(other.legacyOther ?? 0),
+        },
+        otherFeesTotal: Object.values(other).reduce<number>((s, v) => s + (Number(v) || 0), 0),
+        breakup: {
+          ...(row.breakup || {}),
+          admissionFee: Number(payload.admissionFee ?? 0),
+          installment: Number(payload.installmentFee ?? 0),
+          registrationFee: Number(other.registrationFee ?? 0),
+          labCharge: Number(other.labCharge ?? 0),
+          lateFine: Number(other.lateFine ?? 0),
+          idCardFee: Number(other.idCard ?? 0),
+          examFee: Number(other.examFee ?? 0),
+          kits: Number(other.kits ?? 0),
+          certificateCorrection: Number(other.certificateCorrection ?? 0),
+          other: Number(other.legacyOther ?? 0),
+        },
+        referenceNumber: String(payload.referenceNumber ?? row.referenceNumber ?? ""),
+        transactionId: String(payload.transactionId ?? row.transactionId ?? ""),
+      };
+      const merged = mergeSavedPayment(mergedLocal, payment, draft);
+      // If server didn't echo full breakup, keep our local merged breakdown.
+      if (!payment.breakup) {
+        merged.admissionFee = mergedLocal.admissionFee;
+        merged.installmentFee = mergedLocal.installmentFee;
+        merged.otherFees = mergedLocal.otherFees;
+        merged.otherFeesTotal = mergedLocal.otherFeesTotal;
+        merged.breakup = mergedLocal.breakup;
+      }
+      setRows((current) => current.map((item) => (item.id === row.id ? merged : item)));
       setEditRow(null);
       setEditDraft(null);
       setSuccess("Payment updated and student balance recalculated.");
@@ -344,7 +393,7 @@ export default function FeeLedgerClient({ stCode, payments, studentName = "", to
       <h3>Complete Fees Ledger</h3>
       <button type="button" className="primary-action" onClick={() => { clearMessages(); setShowAdd(true); }}>Add Fee Payment</button>
     </div>
-    {error && <p className="form-error" role="alert">{error}</p>}
+    {error && !editRow && <p className="form-error" role="alert">{error}</p>}
     {success && <p className="form-success" role="status">{success}</p>}
     {rows.length === 0 ? (
       <div className="notice-panel"><b>No fee payments mapped</b><p>No receipts found for registration number {stCode}.</p><button type="button" className="primary-action" onClick={() => { clearMessages(); setShowAdd(true); }}>Add First Fee Payment</button></div>
@@ -393,22 +442,29 @@ export default function FeeLedgerClient({ stCode, payments, studentName = "", to
       <div className="form-actions"><button type="button" className="primary-action" disabled={busyId === "add"} onClick={() => void addPayment()}>{busyId === "add" ? "Saving…" : "Save payment"}</button><button type="button" className="secondary-action" onClick={() => setShowAdd(false)}>Cancel</button></div>
     </div></div>}
 
-    {editRow && editDraft && <div className="id-modal-backdrop"><div className="id-modal"><div className="erp-card-head"><h3>Edit fee payment</h3><button type="button" className="id-modal-close" onClick={cancelEdit}>×</button></div>
-      <div className="student-form-grid">
-        <label className="student-filter-field"><span>MR No</span><input value={editDraft.mrNo} onChange={(event) => setEditDraft({ ...editDraft, mrNo: event.target.value })} /></label>
-        <label className="student-filter-field"><span>Payment date</span><input type="date" value={editDraft.paymentDate} onChange={(event) => setEditDraft({ ...editDraft, paymentDate: event.target.value })} /></label>
-        <label className="student-filter-field"><span>Amount (₹)</span><input type="number" min="0" value={editDraft.amountPaid} onChange={(event) => setEditDraft({ ...editDraft, amountPaid: event.target.value })} /></label>
-        <label className="student-filter-field"><span>Course</span><input value={editDraft.course} onChange={(event) => setEditDraft({ ...editDraft, course: event.target.value })} /></label>
-        <label className="student-filter-field"><span>Payment mode</span><select value={editDraft.paymentMode} onChange={(event) => setEditDraft({ ...editDraft, paymentMode: event.target.value })}><option value="CASH">CASH</option><option value="ONLINE">ONLINE</option></select></label>
-        <label className="student-filter-field"><span>Installment month</span><input placeholder="YYYY-MM" value={editDraft.installmentMonth} onChange={(event) => setEditDraft({ ...editDraft, installmentMonth: event.target.value })} /></label>
-        <label className="student-filter-field form-full"><span>Note</span><input value={editDraft.note} onChange={(event) => setEditDraft({ ...editDraft, note: event.target.value })} /></label>
-      </div>
-      <div className="form-actions"><button type="button" className="primary-action" disabled={busyId === editRow.id} onClick={() => void saveEdit()}>{busyId === editRow.id ? "Saving…" : "Save changes"}</button><button type="button" className="secondary-action" disabled={busyId === editRow.id} onClick={cancelEdit}>Cancel</button></div>
-    </div></div>}
+    {editRow && editDraft && (
+      <EditFeeEntryModal
+        row={toRowEditable(editRow, stCode, studentName)}
+        stCode={stCode}
+        studentName={studentName}
+        busy={busyId === editRow.id}
+        error={error}
+        onCancel={cancelEdit}
+        onSave={saveEdit}
+      />
+    )}
 
     {deleteTargets && deleteTargets.length > 0 && <div className="id-modal-backdrop"><div className="id-modal"><div className="erp-card-head"><h3>Delete fee payment</h3><button type="button" className="id-modal-close" onClick={() => setDeleteTargets(null)}>×</button></div>
       {singleDelete ? (
-        <p>Delete payment receipt <b>{singleDelete.mrNo || "—"}</b> of <b>{formatINR(singleDelete.amountPaid)}</b> dated <b>{formatDate(singleDelete.paymentDate)}</b>? The student&apos;s total paid and due balance will be recalculated automatically.</p>
+        <div>
+          <p>Delete payment receipt <b>{singleDelete.mrNo || "—"}</b> dated <b>{formatDate(singleDelete.paymentDate)}</b>? This will remove ONLY this receipt.</p>
+          <ul style={{ margin: '8px 0 0 18px' }}>
+            <li>Admission: <b>{formatINR(singleDelete.breakup?.admissionFee ?? singleDelete.admissionFee ?? 0)}</b> · Installment: <b>{formatINR(singleDelete.breakup?.installment ?? singleDelete.installmentFee ?? 0)}</b></li>
+            <li>Others (Lab/Reg/Late/ID/Exam/Kits/Cert/Other): <b>{formatINR((singleDelete.breakup?.registrationFee ?? 0) + (singleDelete.breakup?.labCharge ?? 0) + (singleDelete.breakup?.lateFine ?? 0) + (singleDelete.breakup?.idCardFee ?? 0) + (singleDelete.breakup?.examFee ?? 0) + (singleDelete.breakup?.kits ?? 0) + (singleDelete.breakup?.certificateCorrection ?? 0) + (singleDelete.breakup?.other ?? 0) || (singleDelete.otherFeesTotal ?? 0))}</b></li>
+            <li>Total: <b>{formatINR(singleDelete.amountPaid)}</b></li>
+          </ul>
+          <p style={{ marginTop: 8, color: '#92400e' }}>Main Course Fee (Admission + Installment) will be added back to the student&apos;s Course Fee Due. A pre-delete audit snapshot will be preserved.</p>
+        </div>
       ) : (
         <div>
           <p>Delete {deleteTargets.length} selected fee receipts? The student&apos;s total paid and due balance will be recalculated automatically.</p>

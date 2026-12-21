@@ -4,6 +4,7 @@ import { loadSynopticReport } from "@/lib/reports/synoptic-report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const preferredRegion = "bom1";
 
 export async function GET(request: Request) {
   try {

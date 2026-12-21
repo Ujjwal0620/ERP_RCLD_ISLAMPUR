@@ -14,6 +14,8 @@ import LogoutButton from "./logout-button";
 import { VoiceAssistantProvider } from "@/components/voice/VoiceAssistantProvider";
 import VoiceAssistantDock from "@/components/voice/VoiceAssistantDock";
 
+export const preferredRegion = "bom1";
+
 const groups = [
   { label: "MAIN", items: [
     { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },

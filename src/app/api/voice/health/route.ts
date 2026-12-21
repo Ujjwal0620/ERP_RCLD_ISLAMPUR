@@ -4,6 +4,7 @@ import { getAvailableGroqChatModels } from "@/lib/voice/groq-models";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const preferredRegion = "bom1";
 
 export async function GET() {
   try {

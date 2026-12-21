@@ -2,9 +2,13 @@
  * Node-only startup warmup. This module must never be imported from the Edge
  * bundle: `@/lib/db` imports `node:dns`.
  *
- * This is strictly read/index work: `Model.init()` only creates the indexes
- * declared in each schema. It never drops indexes and never rewrites documents.
+ * IMPORTANT (Vercel serverless): do NOT run heavy index scans here on Vercel.
+ * Cold-start budget is limited and index work can slow every fresh function.
+ * We only pre-warm the DB connection on Vercel. In local dev we also run the
+ * additive index-definition ensure once (non-blocking).
  */
+import { setDefaultResultOrder } from "node:dns";
+
 let warmed = false;
 
 export async function warmUp() {
@@ -12,11 +16,25 @@ export async function warmUp() {
   warmed = true;
   if (!process.env.MONGODB_URI) return;
 
+  if (process.env.NEXT_RUNTIME !== "edge") {
+    try {
+      setDefaultResultOrder("ipv4first");
+    } catch {
+      // ignore
+    }
+  }
+
+  const onVercel = Boolean(process.env.VERCEL);
+
   try {
     const { connectToDatabase } = await import("@/lib/db");
-    const { ensureCanonicalIndexDefinitions } = await import("@/lib/ensure-indexes");
     await connectToDatabase();
 
+    // On Vercel we skip index scans during cold start. Indexes are additive and
+    // can be created via `npm run db:indexes` or the dev warmup below.
+    if (onVercel) return;
+
+    const { ensureCanonicalIndexDefinitions } = await import("@/lib/db-indexes");
     const [
       Student,
       StudentIdentifier,
@@ -60,7 +78,6 @@ export async function warmUp() {
         ImportConflict,
       ].map((model) => model.init()),
     );
-    // Extra partial/compound indexes that are not declared on the schemas.
     await ensureCanonicalIndexDefinitions();
   } catch (error) {
     console.error("[startup] database/index pre-warm failed", {

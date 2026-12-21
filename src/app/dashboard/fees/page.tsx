@@ -2,6 +2,7 @@ import { requirePermission } from "@/lib/auth";
 import FeeReceiptWorkspace from "@/components/students/FeeReceiptWorkspace";
 
 export const dynamic = "force-dynamic";
+export const preferredRegion = "bom1";
 
 type Props = { searchParams: Promise<{ stCode?: string; name?: string; course?: string }> };
 

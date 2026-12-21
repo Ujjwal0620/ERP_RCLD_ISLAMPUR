@@ -7,6 +7,7 @@ import { guardStudentImportUpdate } from "@/lib/import/import-field-guard";
 import ImportConflict from "@/models/ImportConflict";
 import ImportSession from "@/models/ImportSession";
 import Student from "@/models/Student";
+import { invalidateCourseOptions } from "@/lib/course-options";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -143,6 +144,7 @@ export async function POST(request: Request) {
       }
     });
 
+    invalidateCourseOptions();
     return NextResponse.json({ ok: true, received: rows.length, inserted, updated, skipped, duplicatesMerged: deduped.conflicts.length, conflicts: conflicts.length });
   } catch (error) {
     const message = error instanceof Error ? error.message : "STUDENT_CHUNK_FAILED";

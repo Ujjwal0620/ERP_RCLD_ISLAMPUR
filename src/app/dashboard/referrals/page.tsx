@@ -3,6 +3,7 @@ import { requirePermission } from "@/lib/auth";
 import ReferralDirectoryClient from "@/components/referrals/ReferralDirectoryClient";
 
 export const dynamic = "force-dynamic";
+export const preferredRegion = "bom1";
 
 export default async function ReferralsPage() {
   try {

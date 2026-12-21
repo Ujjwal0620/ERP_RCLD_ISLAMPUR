@@ -2,6 +2,7 @@ import { requirePermission } from "@/lib/auth";
 import SynopticReportClient from "@/components/reports/SynopticReportClient";
 
 export const runtime = "nodejs";
+export const preferredRegion = "bom1";
 
 export default async function SynopticReportPage() {
   try {

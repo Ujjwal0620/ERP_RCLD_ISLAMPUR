@@ -23,6 +23,7 @@ import ImportConflict from "@/models/ImportConflict";
 import Student from "@/models/Student";
 
 export const dynamic = "force-dynamic";
+export const preferredRegion = "bom1";
 
 type Group = Record<string, unknown>;
 type AuditParams = {

@@ -10,6 +10,7 @@ import { type BatchLike, countBatchStudentsForMany } from "@/lib/academics/stude
 import { startOfIstMonth } from "@/lib/ist-date";
 
 export const dynamic = "force-dynamic";
+export const preferredRegion = "bom1";
 
 export default async function Page() {
   await requirePermission("courses.manage");

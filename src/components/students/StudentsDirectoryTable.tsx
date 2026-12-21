@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { formatDate, formatINR } from "@/lib/format";
@@ -83,8 +83,14 @@ export default function StudentsDirectoryTable({
     }
   }
 
+  // Load batch options once on mount. Also refresh when a selection appears (so the list is fresh)
+  // but avoid double-fetch on initial mount when selection is empty.
+  const didMount = useRef(false);
   useEffect(() => { void loadBatches(); }, []);
-  useEffect(() => { if (selected.size > 0) void loadBatches(); }, [selected.size]);
+  useEffect(() => {
+    if (!didMount.current) { didMount.current = true; return; }
+    if (selected.size > 0) void loadBatches();
+  }, [selected.size]);
 
   const allSelected = useMemo(
     () => current.length > 0 && current.every((row) => selected.has(row.id)),

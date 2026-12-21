@@ -7,6 +7,7 @@ import {
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const preferredRegion = "bom1";
 
 /**
  * Read-only day-wise / date-range report. Every boundary is resolved in IST

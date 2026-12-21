@@ -14,6 +14,7 @@ import Student from "@/models/Student";
 import StudentIdentifier from "@/models/StudentIdentifier";
 import Enrollment from "@/models/Enrollment";
 export const runtime="nodejs";
+export const preferredRegion = "bom1";
 const querySchema=z.object({
   q:z.string().trim().max(100).optional(),
   status:z.enum(["ACTIVE","INACTIVE","ARCHIVED"]).optional(),

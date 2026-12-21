@@ -11,6 +11,7 @@ import Student from "@/models/Student";
 import StudentFee from "@/models/StudentFee";
 
 export const runtime = "nodejs";
+export const preferredRegion = "bom1";
 export const maxDuration = 300;
 
 const FEE_CORE_FIELDS = [

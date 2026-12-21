@@ -25,7 +25,8 @@
     "test:fee-ledger": "tsx scripts/test-fee-ledger.ts",
     "test:payment-list-import": "tsx scripts/test-payment-list-import.ts",
     "repair:ist-dates": "node scripts/repair-ist-dates.cjs",
-    "sync:single-batch": "node scripts/sync-single-batch-students.mjs"
+    "sync:single-batch": "node scripts/sync-single-batch-students.mjs",
+    "db:indexes": "node --import tsx scripts/ensure-db-indexes.mjs"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",

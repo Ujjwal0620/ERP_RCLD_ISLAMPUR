@@ -18,6 +18,7 @@ import Course from "@/models/Course";
 import Employee from "@/models/Employee";
 
 export const runtime = "nodejs";
+export const preferredRegion = "bom1";
 
 const slotSchema = z.object({
   day: z.string().trim().min(1).max(20),

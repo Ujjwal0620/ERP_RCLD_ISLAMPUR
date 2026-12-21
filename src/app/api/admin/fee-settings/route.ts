@@ -11,6 +11,7 @@ import FeeSettings from "@/models/FeeSettings";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const preferredRegion = "bom1";
 
 async function loadSettings() {
   const existing = await FeeSettings.findOne({ key: "default" }).lean();

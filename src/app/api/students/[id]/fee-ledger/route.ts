@@ -24,6 +24,7 @@ import StudentFee from "@/models/StudentFee";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const preferredRegion = "bom1";
 
 type Params = { params: Promise<{ id: string }> };
 

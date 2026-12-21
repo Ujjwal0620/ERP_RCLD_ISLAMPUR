@@ -5,6 +5,7 @@ import { copyPreviousMonthOfficeTargets, loadSynopticOfficeTargets, saveSynoptic
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const preferredRegion = "bom1";
 
 const headSchema = z.object({
   key: z.string().trim().min(1),

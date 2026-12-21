@@ -94,10 +94,10 @@ The exact route, page, model, component, library, script and environment-variabl
 > **Auto-generated inventory — do not edit this block by hand.**
 > Run `npm run context:update` after adding or removing routes, models, pages, components, scripts, or environment variables. `npm run context:check` fails when this block is stale.
 
-- **Source commit:** `60cd875` (branch `main`)
-- **Generated at:** `2026-12-19T06:58:55.957Z`
+- **Source commit:** `6a6dc2e` (branch `main`)
+- **Generated at:** `2026-12-21T05:51:28.522Z`
 - **Package:** `rcld-islampur-erp@0.2.0` · Node `>=20.9.0`
-- **Source size:** 313 files / 50,595 lines under `src/`; 18 docs; 6 scripts.
+- **Source size:** 320 files / 51,053 lines under `src/`; 18 docs; 7 scripts.
 
 ### Stack (from package.json)
 
@@ -133,7 +133,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | tsx | ^4.20.6 |
 | typescript | ^5.9.3 |
 
-### API Routes (84)
+### API Routes (85)
 
 | Methods | Endpoint | File |
 | --- | --- | --- |
@@ -177,6 +177,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | POST | `/api/employees/upload` | `src/app/api/employees/upload/route.ts` |
 | GET | `/api/exports/payment-list` | `src/app/api/exports/payment-list/route.ts` |
 | GET | `/api/health` | `src/app/api/health/route.ts` |
+| GET | `/api/health/db` | `src/app/api/health/db/route.ts` |
 | GET | `/api/health/ready` | `src/app/api/health/ready/route.ts` |
 | GET | `/api/icard-photo` | `src/app/api/icard-photo/route.ts` |
 | GET | `/api/icard-templates` | `src/app/api/icard-templates/route.ts` |
@@ -270,13 +271,17 @@ The exact route, page, model, component, library, script and environment-variabl
 | `/students` | `src/app/students/page.tsx` |
 | `/students/:stCode` | `src/app/students/[stCode]/page.tsx` |
 
-### Layouts / loading / error files (3)
+### Layouts / loading / error files (7)
 
 | Route | File |
 | --- | --- |
 | `/` | `src/app/layout.tsx` |
 | `/dashboard` | `src/app/dashboard/layout.tsx` |
 | `/dashboard` | `src/app/dashboard/loading.tsx` |
+| `/dashboard/batches` | `src/app/dashboard/batches/loading.tsx` |
+| `/dashboard/fees` | `src/app/dashboard/fees/loading.tsx` |
+| `/dashboard/reports/synoptic` | `src/app/dashboard/reports/synoptic/loading.tsx` |
+| `/dashboard/students` | `src/app/dashboard/students/loading.tsx` |
 
 ### Mongoose Models (37)
 
@@ -320,7 +325,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | SynopticOfficeTarget | Mongoose default | `src/models/SynopticOfficeTarget.ts` |
 | User | Mongoose default | `src/models/User.ts` |
 
-### Server Libraries & Feature Modules (61)
+### Server Libraries & Feature Modules (63)
 
 - `src/features/batches/print/printBatchSheet.ts`
 - `src/features/reports/printSynopticReport.ts`
@@ -336,6 +341,8 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/lib/auth.ts`
 - `src/lib/course-options.ts`
 - `src/lib/data-safety.ts`
+- `src/lib/db-dns.ts`
+- `src/lib/db-indexes.ts`
 - `src/lib/db.ts`
 - `src/lib/employee-import.ts`
 - `src/lib/employee-normalize.ts`
@@ -473,10 +480,11 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/instrumentation.ts`
 - `src/middleware.ts`
 
-### Scripts (6)
+### Scripts (7)
 
 | File | NPM entry point |
 | --- | --- |
+| scripts/ensure-db-indexes.mjs | npm run db:indexes |
 | scripts/install-git-hooks.mjs | npm run hooks:install |
 | scripts/repair-ist-dates.cjs | npm run repair:ist-dates |
 | scripts/sync-single-batch-students.mjs | npm run sync:single-batch |
@@ -484,7 +492,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | scripts/test-payment-list-import.ts | npm run test:payment-list-import |
 | scripts/update-project-context.mjs | npm run predev, npm run prebuild, npm run context:update, npm run context:check |
 
-### NPM Scripts (20)
+### NPM Scripts (21)
 
 | Script | Command |
 | --- | --- |
@@ -508,6 +516,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | test:payment-list-import | `tsx scripts/test-payment-list-import.ts` |
 | repair:ist-dates | `node scripts/repair-ist-dates.cjs` |
 | sync:single-batch | `node scripts/sync-single-batch-students.mjs` |
+| db:indexes | `node --import tsx scripts/ensure-db-indexes.mjs` |
 
 ### Environment variables referenced in source
 
@@ -522,12 +531,15 @@ The exact route, page, model, component, library, script and environment-variabl
 - `GROQ_MODEL`
 - `MONGODB_DNS_SERVERS`
 - `MONGODB_URI`
+- `MONGODB_URI_STANDARD`
 - `NEXT_RUNTIME`
 - `NODE_ENV`
 - `SUPER_ADMIN_BOOTSTRAP_TOKEN`
 - `SUPER_ADMIN_EMAIL`
 - `SUPER_ADMIN_NAME`
 - `SUPER_ADMIN_PASSWORD`
+- `VERCEL`
+- `VERCEL_REGION`
 
 ### Destructive / record-deleting API routes (8)
 

@@ -8,6 +8,7 @@ import LoginAttempt,{type LoginAttemptDocument} from "@/models/LoginAttempt";
 import {compare} from "bcryptjs";
 import {createHash} from "node:crypto";
 export const runtime="nodejs";export const dynamic="force-dynamic";
+export const preferredRegion = "bom1";
 const schema=z.object({identifier:z.string().trim().min(1).max(160),password:z.string().min(1).max(200)});
 const WINDOW_MS=15*60*1000;const MAX_FAILURES=8;
 export async function POST(request:Request){

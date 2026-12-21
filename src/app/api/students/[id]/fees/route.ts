@@ -21,6 +21,7 @@ import Student from "@/models/Student";
 import StudentFee from "@/models/StudentFee";
 
 export const runtime = "nodejs";
+export const preferredRegion = "bom1";
 
 type Params = { params: Promise<{ id: string }> };
 

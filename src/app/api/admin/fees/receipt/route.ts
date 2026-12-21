@@ -6,6 +6,7 @@ import FeePayment from "@/models/FeePayment";
 import Student from "@/models/Student";
 
 export const runtime = "nodejs";
+export const preferredRegion = "bom1";
 
 const number = (value: unknown) => {
   const parsed = Number(value ?? 0);

@@ -19,6 +19,7 @@ import Batch from "@/models/Batch";
 import mongoose from "mongoose";
 
 export const dynamic = "force-dynamic";
+export const preferredRegion = "bom1";
 
 type SearchParams = {
   q?: string;

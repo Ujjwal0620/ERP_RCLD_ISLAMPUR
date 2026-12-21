@@ -4167,3 +4167,16 @@ input {
   height: 0;
   display: none;
 }
+
+/* Route-loading skeletons (instant perceived navigation) */
+.skeleton-line {
+  display: block;
+  border-radius: 8px;
+  background: linear-gradient(90deg, rgba(148,163,184,0.18) 25%, rgba(148,163,184,0.32) 37%, rgba(148,163,184,0.18) 63%);
+  background-size: 400% 100%;
+  animation: rcld-skeleton 1.2s ease-in-out infinite;
+}
+@keyframes rcld-skeleton {
+  0% { background-position: 100% 0; }
+  100% { background-position: 0 0; }
+}

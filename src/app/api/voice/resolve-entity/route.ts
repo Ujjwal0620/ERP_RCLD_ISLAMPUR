@@ -8,6 +8,7 @@ import { normalizeStCode } from "@/lib/import/canonical";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const preferredRegion = "bom1";
 
 const schema = z.object({
   entityType: z.enum(["student_profile", "student_fee_ledger", "batch", "batch_sheet"]),

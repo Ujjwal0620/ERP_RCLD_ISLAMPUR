@@ -6,6 +6,7 @@ import { GROQ_CHAT_URL, extractJsonObject, getAvailableGroqChatModels, invalidat
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const preferredRegion = "bom1";
 
 function buildSystemPrompt() {
   return `You are "Hey ERP", the voice assistant for RCLD Islampur ERP (Indian computer training institute).

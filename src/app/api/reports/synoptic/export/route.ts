@@ -5,6 +5,7 @@ import { loadSynopticReport, type SynopticRow, type SynopticSection } from "@/li
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const preferredRegion = "bom1";
 
 const COLORS = {
   title: "FFB91C1C",

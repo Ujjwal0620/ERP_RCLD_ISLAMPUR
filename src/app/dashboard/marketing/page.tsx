@@ -3,6 +3,7 @@ import { requirePermission } from "@/lib/auth";
 import MarketingCrmClient from "@/components/marketing/MarketingCrmClient";
 
 export const dynamic = "force-dynamic";
+export const preferredRegion = "bom1";
 
 export default async function MarketingPage() {
   try {

@@ -5,6 +5,7 @@ import { deletePaymentReceipts, updatePaymentReceipt } from "@/lib/fees/payment-
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const preferredRegion = "bom1";
 
 type Context = { params: Promise<{ id: string }> };
 

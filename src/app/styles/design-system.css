@@ -163,15 +163,113 @@
   font-size: 11px;
 }
 
-/* A4 portrait fee receipt. */
-.rcld-fee-sheet {
-  max-width: 210mm;
-  min-height: auto;
-}
-.fee-entry-preview .rcld-fee-sheet {
-  width: 100%;
-}
 
+/* ------------------------------------------------------------------ */
+/* Student Fee Receipt (Half-A4 landscape, exact spec)                 */
+/* ------------------------------------------------------------------ */
+.sfr-sheet{width:210mm;max-width:100%;margin:0 auto;background:#fff;color:#000;font-family:Arial,Helvetica,sans-serif;font-size:10.5px;line-height:1.25;box-sizing:border-box}
+.sfr-outer{border:2px solid #000;background:#fff;padding:6px 8px 5px;min-height:148mm;box-sizing:border-box;display:flex;flex-direction:column}
+.sfr-head{display:flex;border-bottom:2px solid #000;min-height:74px}
+.sfr-head-left{flex:1 1 75%;display:flex;align-items:center;gap:10px;padding:4px 8px 4px 4px;border-right:2px solid #000;min-width:0}
+.sfr-logo-wrap{flex:0 0 68px;width:68px;height:68px;display:flex;align-items:center;justify-content:center}
+.sfr-logo-wrap img{width:66px!important;height:66px!important;object-fit:contain!important;display:block}
+.sfr-title-block{flex:1;min-width:0;text-align:center}
+.sfr-title{color:#7C3AED;font-size:19px;font-weight:800;line-height:1.05;letter-spacing:.2px;text-transform:uppercase;white-space:nowrap}
+.sfr-subtitle{margin-top:4px;color:#000;font-size:12px;font-weight:800;letter-spacing:.4px;text-transform:uppercase}
+.sfr-head-right{flex:0 0 25%;display:flex;flex-direction:column;justify-content:center;padding:4px 8px;gap:6px}
+.sfr-head-field{display:flex;flex-direction:column;gap:2px}
+.sfr-head-label{font-weight:800;font-size:10.5px;color:#000}
+.sfr-head-value{border-bottom:1.5px solid #000;min-height:18px;text-align:center;font-size:11px;color:#000;padding:0 4px 1px}
+.sfr-receipt-no{font-weight:800}
+.sfr-cyan-bar{margin-top:4px;background:#5CE1E6;color:#1B148A;display:flex;justify-content:space-between;align-items:center;gap:10px;padding:5px 10px;font-weight:800;font-size:10.5px}
+.sfr-row3{display:flex;gap:10px;margin-top:6px;align-items:stretch}
+.sfr-student-box{flex:1 1 66%;min-width:0;display:flex;flex-direction:column}
+.sfr-breakup-box{flex:0 0 34%;min-width:0;display:flex;flex-direction:column}
+.sfr-navy-bar{background:#083363;color:#fff;font-weight:800;font-size:10px;padding:5px 8px;text-transform:uppercase;letter-spacing:.2px}
+.sfr-student-body{border:1.5px solid #000;border-top:none;padding:7px 8px;display:flex;flex-direction:column;gap:8px;flex:1}
+.sfr-field-row{display:flex;gap:10px;align-items:flex-end}
+.sfr-field{display:flex;align-items:flex-end;gap:6px;min-width:0}
+.sfr-field-grow{flex:1 1 auto}
+.sfr-field-reg{flex:0 0 42%}
+.sfr-field-dur{flex:0 0 36%}
+.sfr-label{font-weight:700;color:#000;white-space:nowrap;font-size:10.5px;flex:0 0 auto}
+.sfr-uline{flex:1 1 auto;border-bottom:1.25px solid #000;min-height:16px;padding:0 4px 1px;font-size:10.5px;color:#000;min-width:24px}
+.sfr-upper{text-transform:uppercase}
+.sfr-breakup-body{border:1.5px solid #000;border-top:none;padding:6px 8px;display:flex;flex-direction:column;gap:6px;flex:1}
+.sfr-breakup-row{display:flex;align-items:flex-end;gap:8px}
+.sfr-breakup-row .sfr-label{flex:0 0 auto}
+.sfr-amt{text-align:right}
+.sfr-navy-banner{margin-top:6px;background:#083363;color:#fff;font-weight:800;font-size:10px;padding:5px 10px;text-transform:uppercase;letter-spacing:.2px}
+.sfr-row5{display:flex;gap:10px;margin-top:4px;align-items:stretch}
+.sfr-left-col{flex:0 0 44%;min-width:0;display:flex;flex-direction:column}
+.sfr-right-col{flex:1 1 56%;min-width:0;display:flex;flex-direction:column}
+.sfr-mode-block{display:flex;border-bottom:1.5px solid #000;min-height:42px}
+.sfr-mode-cell{padding:2px 6px 0;display:flex;flex-direction:column}
+.sfr-mode-left{flex:1 1 58%;border-right:1.5px solid #000}
+.sfr-mode-right{flex:1 1 42%}
+.sfr-mode-label{font-weight:800;text-align:center;font-size:10.5px;color:#000}
+.sfr-mode-value{margin-top:auto;border-bottom:0;min-height:18px;text-align:center;font-size:10.5px;color:#000;padding-bottom:2px;font-weight:600}
+.sfr-signatory{margin-top:6px;background:#5CE1E6;color:#000;padding:6px 8px 5px;text-align:center}
+.sfr-signatory-title{font-weight:800;font-size:10.5px}
+.sfr-signatory-space{height:38px}
+.sfr-signatory-line{width:90%;margin:0 auto;border-bottom:1.5px solid #000}
+.sfr-signatory-text{margin-top:4px;font-size:8.5px;line-height:1.35;font-weight:700}
+.sfr-terms{margin-top:6px;background:#D9D9D9;color:#000;padding:6px 8px;font-size:7.4px;line-height:1.35;flex:1}
+.sfr-terms-title{text-align:center;font-weight:800;font-size:8.5px;margin-bottom:3px;text-transform:uppercase}
+.sfr-term{margin-top:1px}
+.sfr-fee-header{background:#5CE1E6;display:flex;justify-content:space-between;align-items:flex-end;gap:10px;padding:5px 8px}
+.sfr-fee-header-left{color:#1B148A;font-weight:800;font-size:10.5px}
+.sfr-fee-header-right{min-width:150px;text-align:center}
+.sfr-inst-label{font-size:8px;font-weight:800;color:#000;line-height:1.1}
+.sfr-inst-value{border-bottom:1.25px solid #000;min-height:16px;font-size:10px;color:#000;font-weight:600;padding:1px 4px}
+.sfr-fee-table{border-left:1.5px solid #000;border-bottom:1.5px solid #000}
+.sfr-fee-row{display:flex;min-height:24px;border-top:0}
+.sfr-fee-row + .sfr-fee-row{border-top:1.5px solid #000}
+.sfr-fee-name{flex:0 0 30%;border-right:1.5px solid #000;display:flex;align-items:center;justify-content:center;text-align:center;font-weight:800;font-size:10.5px;padding:4px 4px;color:#000}
+.sfr-fee-amt{flex:1 1 70%;display:flex;align-items:center;padding:4px 10px;font-size:10.5px;font-weight:700;color:#000}
+.sfr-money{min-width:40px}
+.sfr-fee-row-others{min-height:92px;align-items:stretch}
+.sfr-fee-name-others{align-items:center}
+.sfr-fee-others-grid{flex:1 1 70%;padding:6px 8px;display:grid;grid-template-columns:1fr 1fr;gap:4px 10px;align-content:start}
+.sfr-other-pair{display:flex;align-items:flex-end;gap:4px;min-width:0;font-size:9.5px}
+.sfr-other-pair-wide{grid-column:1 / span 2;max-width:72%}
+.sfr-other-label{font-weight:700;color:#000;white-space:nowrap;flex:0 0 auto}
+.sfr-other-val{flex:1 1 auto;border-bottom:1px solid #000;min-height:14px;padding:0 2px 1px;color:#000;font-weight:600;min-width:24px}
+.sfr-total-line{margin-top:8px;display:flex;align-items:flex-end;gap:8px;padding:0 4px}
+.sfr-total-label{font-weight:900;font-size:12px;color:#000}
+.sfr-total-value{min-width:170px;border-bottom:1.5px solid #000;font-weight:800;font-size:12px;color:#000;padding:0 6px 1px}
+.sfr-copy-label{margin-top:4px;text-align:right;font-size:8px;font-weight:800;color:#333;letter-spacing:.4px}
+
+/* Double-copy (2-up on A4 portrait) */
+.sfr-double-wrap{width:210mm;max-width:100%;margin:0 auto;background:#fff}
+.sfr-double-wrap .sfr-sheet{width:210mm;max-width:100%}
+.sfr-double-wrap .sfr-outer{min-height:136mm;padding:5px 7px 4px}
+.sfr-double-wrap .sfr-signatory-space{height:28px}
+.sfr-double-wrap .sfr-fee-row-others{min-height:82px}
+.sfr-cut-line{display:flex;align-items:center;gap:10px;margin:3mm 0;color:#444;font-size:9px;font-weight:700}
+.sfr-cut-line::before,.sfr-cut-line::after{content:"";flex:1;border-top:1.5px dashed #555}
+.sfr-cut-line span{flex:0 0 auto}
+
+/* Print: ONLY the receipt, exact Half-A4, colours preserved */
+@media print{
+  @page{size:A4 portrait;margin:8mm}
+  html,body{background:#fff!important;margin:0!important;padding:0!important}
+  .sfr-sheet,.sfr-double-wrap{width:198mm!important;max-width:198mm!important;margin:0 auto!important;break-inside:avoid!important;page-break-inside:avoid!important;overflow:hidden!important}
+  .sfr-outer{min-height:0!important;max-height:136mm!important}
+  .sfr-double-wrap .sfr-outer{max-height:128mm!important}
+  .sfr-sheet *,.sfr-double-wrap *{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;color-adjust:exact!important}
+  .sfr-cut-line{margin:2mm 0!important}
+  body:has(.receipt-print) .erp-sidebar,
+  body:has(.receipt-print) .erp-topbar,
+  body:has(.receipt-print) .sidebar-backdrop,
+  body:has(.receipt-print) .print-actions,
+  body:has(.receipt-print) [class*="voice-"],
+  body:has(.receipt-print) .toast-container{display:none!important}
+  body:has(.receipt-print) .erp-shell,
+  body:has(.receipt-print) .erp-main,
+  body:has(.receipt-print) .erp-content,
+  body:has(.receipt-print) .receipt-print{display:block!important;padding:0!important;margin:0!important;width:100%!important;max-width:none!important}
+}
 /* Unified fee workspace */
 .fee-summary-panel,
 .fee-plan-editor {
@@ -489,3 +587,12 @@
 .rcld-tt-cell.readonly .rcld-tt-cell-btn{cursor:default}
 .rcld-tt-hint{margin:10px 14px 14px;font-size:12px;color:#64748b}
 @media (max-width: 900px){.rcld-tt-head{flex-direction:column}.rcld-tt-title{font-size:16px}}
+
+/* Receipt preview toolbar + modal sizing */
+.fee-receipt-preview-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.fee-receipt-copy-toggle{display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:11px;color:#182338}
+.fee-receipt-copy-toggle label{display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border:1px solid #d7dfe9;border-radius:8px;background:#f8fafc;cursor:pointer}
+.fee-receipt-copy-toggle label.active{border-color:#083363;background:#eaf3ff;font-weight:700}
+.fee-receipt-copy-toggle input{width:auto;min-width:0;margin:0}
+.id-modal.sfr-modal{width:min(96vw,960px);max-height:94vh;overflow:auto}
+.id-modal.sfr-modal .sfr-sheet{box-shadow:0 1px 4px rgba(0,0,0,.12)}

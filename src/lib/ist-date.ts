@@ -122,3 +122,12 @@ export function financialYearForIstDate(value: unknown): string {
   const start = month >= 4 ? year : year - 1;
   return `${start}-${start + 1}`;
 }
+
+
+export function todayIstDate(now = new Date()): string {
+  return istDateKey(now) || new Date(now.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+export function nowIstIso(now = new Date()): string {
+  return new Date(now.getTime() + IST_OFFSET_MS).toISOString().replace("Z", "+05:30");
+}

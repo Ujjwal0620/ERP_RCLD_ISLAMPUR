@@ -3,11 +3,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { formatDate, formatINR } from "@/lib/format";
-import FeeReceiptSheet, { type FeeReceiptData } from "@/components/students/FeeReceiptSheet";
+import StudentFeeReceipt from "@/components/fees/StudentFeeReceipt";
+import { buildStudentFeeReceiptData, type ReceiptCopyMode, type StudentFeeReceiptData } from "@/lib/fees/receipt-data";
 import { printFeeReceipt } from "@/components/students/FeeReceiptWorkspace";
 import EditFeeEntryModal, { type EditableFeeRow } from "@/components/fees/EditFeeEntryModal";
 
-type ReceiptBreakup = FeeReceiptData["breakup"];
+
 
 export type LedgerRow = {
   id: string;
@@ -24,7 +25,19 @@ export type LedgerRow = {
   installmentFee?: number;
   otherFees?: { registrationFee: number; labCharge: number; lateFine: number; idCard: number; examFee: number; kits: number; certificateCorrection: number; legacyOther?: number };
   otherFeesTotal?: number;
-  breakup?: ReceiptBreakup;
+  breakup?: {
+    admissionFee?: number;
+    installment?: number;
+    courseFee?: number;
+    registrationFee?: number;
+    idCardFee?: number;
+    labCharge?: number;
+    lateFine?: number;
+    examFee?: number;
+    kits?: number;
+    certificateCorrection?: number;
+    other?: number;
+  };
   installmentMonth?: string;
   paymentMode?: string;
   referenceNumber?: string;
@@ -96,7 +109,7 @@ function draftFromRow(row: LedgerRow): EditDraft {
 
 function mergeSavedPayment(row: LedgerRow, payment: Record<string, unknown>, draft: EditDraft): LedgerRow {
   const serverBreakup = payment.breakup && typeof payment.breakup === "object"
-    ? (payment.breakup as ReceiptBreakup)
+    ? (payment.breakup as NonNullable<LedgerRow["breakup"]>)
     : null;
   const otherFees = payment.otherFees && typeof payment.otherFees === "object"
     ? (payment.otherFees as Record<string, number | undefined>)
@@ -104,7 +117,7 @@ function mergeSavedPayment(row: LedgerRow, payment: Record<string, unknown>, dra
   // `buildFeePaymentFields` only returns the core breakup heads, so merge it
   // over the existing row and pull the remaining heads (exam/kits/certificate)
   // from `otherFees`. This keeps the printable receipt complete after an edit.
-  const breakup: ReceiptBreakup | undefined = serverBreakup
+  const breakup: NonNullable<LedgerRow["breakup"]> | undefined = serverBreakup
     ? {
         ...row.breakup,
         ...serverBreakup,
@@ -116,7 +129,7 @@ function mergeSavedPayment(row: LedgerRow, payment: Record<string, unknown>, dra
         kits: otherFees?.kits ?? row.breakup?.kits ?? 0,
         certificateCorrection: otherFees?.certificateCorrection ?? row.breakup?.certificateCorrection ?? 0,
         other: otherFees?.legacyOther ?? serverBreakup.other ?? 0,
-      } as ReceiptBreakup
+      }
     : row.breakup;
   return {
     ...row,
@@ -135,11 +148,12 @@ function mergeSavedPayment(row: LedgerRow, payment: Record<string, unknown>, dra
   };
 }
 
-export default function FeeLedgerClient({ stCode, payments, studentName = "", totalFees = 0, dueAmount = 0 }: { stCode: string; payments: LedgerRow[]; studentName?: string; totalFees?: number; dueAmount?: number }) {
+export default function FeeLedgerClient({ stCode, payments, studentName = "", totalFees = 0, courseName = "", courseDuration = "" }: { stCode: string; payments: LedgerRow[]; studentName?: string; totalFees?: number; dueAmount?: number; courseName?: string; courseDuration?: string }) {
   const router = useRouter();
   const [rows, setRows] = useState(payments);
   const [showAdd, setShowAdd] = useState(false);
   const [receipt, setReceipt] = useState<LedgerRow | null>(null);
+  const [copyMode, setCopyMode] = useState<ReceiptCopyMode>("single");
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [form, setForm] = useState(EMPTY_FORM);
@@ -474,23 +488,24 @@ export default function FeeLedgerClient({ stCode, payments, studentName = "", to
       <div className="form-actions"><button type="button" className="secondary-action danger-action" disabled={deleting} onClick={() => void confirmDelete()}>{deleting ? "Deleting…" : "Delete payment"}</button><button type="button" className="secondary-action" disabled={deleting} onClick={() => setDeleteTargets(null)}>Cancel</button></div>
     </div></div>}
 
-    {receipt && <div className="id-modal-backdrop"><div className="id-modal"><div className="erp-card-head"><h3>Fee receipt</h3><button type="button" className="id-modal-close" onClick={() => setReceipt(null)}>×</button></div>
-      <FeeReceiptSheet data={{
+    {receipt && (() => {
+      const data: StudentFeeReceiptData = buildStudentFeeReceiptData({
+        row: receipt,
+        allRows: rows,
         studentName,
         stCode,
-        course: receipt.course,
-        receiptNo: receipt.mrNo,
-        paymentDate: receipt.paymentDate,
-        breakup: receipt.breakup ?? { admissionFee: 0, installment: 0, labCharge: 0, lateFine: 0, other: receipt.amountPaid },
-        installmentMonth: receipt.installmentMonth || formatDate(receipt.paymentDate),
-        paymentMode: receipt.paymentMode || "CASH",
-        referenceNumber: receipt.referenceNumber || "",
-        transactionId: receipt.transactionId || "",
-        note: receipt.note || "Fee payment",
-        totalFees,
-        dueAmount
-      }} />
-      <div className="form-actions"><button type="button" className="primary-action" onClick={printFeeReceipt}>Print / Save as PDF</button></div>
-    </div></div>}
+        courseName: receipt.course || courseName,
+        courseDuration,
+        courseFee: totalFees,
+      });
+      return <div className="id-modal-backdrop"><div className="id-modal sfr-modal print:hidden"><div className="erp-card-head"><h3>Fee receipt</h3><button type="button" className="id-modal-close" onClick={() => setReceipt(null)}>×</button></div>
+        <div className="fee-receipt-copy-toggle print:hidden">
+          <label className={copyMode === "single" ? "active" : ""}><input type="radio" name="ledgerCopyMode" checked={copyMode === "single"} onChange={() => setCopyMode("single")} /> Single Copy (Half-A4)</label>
+          <label className={copyMode === "double" ? "active" : ""}><input type="radio" name="ledgerCopyMode" checked={copyMode === "double"} onChange={() => setCopyMode("double")} /> 2-Up (Student + Office on A4)</label>
+        </div>
+        <StudentFeeReceipt data={data} mode={copyMode} />
+        <div className="form-actions print:hidden"><button type="button" className="primary-action" onClick={printFeeReceipt}>Print Receipt (Half-A4)</button><button type="button" className="secondary-action" onClick={() => setReceipt(null)}>Close</button></div>
+      </div></div>;
+    })()}
   </div>;
 }

@@ -756,6 +756,8 @@ export default async function StudentProfilePage({
             studentName={String(raw.cleanName || student.fullName || "")}
             totalFees={feeSummary.courseFeeTotal}
             dueAmount={feeSummary.due}
+            courseName={String(raw.course || raw.courseName || "")}
+            courseDuration={String(raw.courseDuration ?? (courseDurationMonths ? courseDurationMonths + " Months" : ""))}
           />
           <section className="profile-fee-entry">
             <FeeReceiptWorkspace

@@ -94,10 +94,10 @@ The exact route, page, model, component, library, script and environment-variabl
 > **Auto-generated inventory — do not edit this block by hand.**
 > Run `npm run context:update` after adding or removing routes, models, pages, components, scripts, or environment variables. `npm run context:check` fails when this block is stale.
 
-- **Source commit:** `6a6dc2e` (branch `main`)
-- **Generated at:** `2026-12-21T05:51:28.522Z`
+- **Source commit:** `cefb228` (branch `main`)
+- **Generated at:** `2026-12-24T06:13:49.065Z`
 - **Package:** `rcld-islampur-erp@0.2.0` · Node `>=20.9.0`
-- **Source size:** 320 files / 51,053 lines under `src/`; 18 docs; 7 scripts.
+- **Source size:** 353 files / 54,952 lines under `src/`; 18 docs; 7 scripts.
 
 ### Stack (from package.json)
 
@@ -133,12 +133,18 @@ The exact route, page, model, component, library, script and environment-variabl
 | tsx | ^4.20.6 |
 | typescript | ^5.9.3 |
 
-### API Routes (85)
+### API Routes (96)
 
 | Methods | Endpoint | File |
 | --- | --- | --- |
+| GET | `/api/access-control/audit` | `src/app/api/access-control/audit/route.ts` |
+| GET, PUT | `/api/access-control/policy` | `src/app/api/access-control/policy/route.ts` |
+| GET, POST | `/api/access-control/users` | `src/app/api/access-control/users/route.ts` |
+| PATCH | `/api/access-control/users/:id` | `src/app/api/access-control/users/[id]/route.ts` |
 | POST | `/api/admin/audit/assign-code` | `src/app/api/admin/audit/assign-code/route.ts` |
 | POST | `/api/admin/audit/create-student` | `src/app/api/admin/audit/create-student/route.ts` |
+| GET, POST | `/api/admin/employee-tasks` | `src/app/api/admin/employee-tasks/route.ts` |
+| DELETE, PATCH | `/api/admin/employee-tasks/:id` | `src/app/api/admin/employee-tasks/[id]/route.ts` |
 | GET, PATCH | `/api/admin/fee-settings` | `src/app/api/admin/fee-settings/route.ts` |
 | POST | `/api/admin/fees` | `src/app/api/admin/fees/route.ts` |
 | DELETE, PATCH, PUT | `/api/admin/fees/:id` | `src/app/api/admin/fees/[id]/route.ts` |
@@ -146,6 +152,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | POST | `/api/admin/fees/receipt` | `src/app/api/admin/fees/receipt/route.ts` |
 | PATCH | `/api/admin/students/:stCode/quick-fix` | `src/app/api/admin/students/[stCode]/quick-fix/route.ts` |
 | GET, POST | `/api/auth/bootstrap` | `src/app/api/auth/bootstrap/route.ts` |
+| POST | `/api/auth/change-password` | `src/app/api/auth/change-password/route.ts` |
 | POST | `/api/auth/login` | `src/app/api/auth/login/route.ts` |
 | POST | `/api/auth/logout` | `src/app/api/auth/logout/route.ts` |
 | GET | `/api/auth/me` | `src/app/api/auth/me/route.ts` |
@@ -167,6 +174,10 @@ The exact route, page, model, component, library, script and environment-variabl
 | GET | `/api/dashboard/exports` | `src/app/api/dashboard/exports/route.ts` |
 | GET | `/api/dashboard/range/export` | `src/app/api/dashboard/range/export/route.ts` |
 | POST | `/api/dev/seed-course-content` | `src/app/api/dev/seed-course-content/route.ts` |
+| GET, POST | `/api/employee-attendance` | `src/app/api/employee-attendance/route.ts` |
+| GET, POST | `/api/employee/batches/:id/attendance` | `src/app/api/employee/batches/[id]/attendance/route.ts` |
+| GET | `/api/employee/tasks` | `src/app/api/employee/tasks/route.ts` |
+| PATCH | `/api/employee/tasks/:id` | `src/app/api/employee/tasks/[id]/route.ts` |
 | GET, POST | `/api/employees` | `src/app/api/employees/route.ts` |
 | DELETE, GET, PUT | `/api/employees/:id` | `src/app/api/employees/[id]/route.ts` |
 | GET, PUT | `/api/employees/config` | `src/app/api/employees/config/route.ts` |
@@ -223,12 +234,13 @@ The exact route, page, model, component, library, script and environment-variabl
 | POST | `/api/voice/resolve-entity` | `src/app/api/voice/resolve-entity/route.ts` |
 | POST | `/api/voice/transcribe` | `src/app/api/voice/transcribe/route.ts` |
 
-### App Pages (43)
+### App Pages (52)
 
 | Route | File |
 | --- | --- |
 | `/` | `src/app/page.tsx` |
 | `/dashboard` | `src/app/dashboard/page.tsx` |
+| `/dashboard/access-control` | `src/app/dashboard/access-control/page.tsx` |
 | `/dashboard/ai` | `src/app/dashboard/ai/page.tsx` |
 | `/dashboard/attendance` | `src/app/dashboard/attendance/page.tsx` |
 | `/dashboard/back-office` | `src/app/dashboard/back-office/page.tsx` |
@@ -266,12 +278,20 @@ The exact route, page, model, component, library, script and environment-variabl
 | `/dashboard/students/photos` | `src/app/dashboard/students/photos/page.tsx` |
 | `/dashboard/students/register` | `src/app/dashboard/students/register/page.tsx` |
 | `/dashboard/subjects` | `src/app/dashboard/subjects/page.tsx` |
+| `/dashboard/tasks` | `src/app/dashboard/tasks/page.tsx` |
+| `/employee` | `src/app/employee/page.tsx` |
+| `/employee/attendance` | `src/app/employee/attendance/page.tsx` |
+| `/employee/batches` | `src/app/employee/batches/page.tsx` |
+| `/employee/batches/:id` | `src/app/employee/batches/[id]/page.tsx` |
+| `/employee/login` | `src/app/employee/login/page.tsx` |
+| `/employee/profile` | `src/app/employee/profile/page.tsx` |
+| `/employee/tasks` | `src/app/employee/tasks/page.tsx` |
 | `/login` | `src/app/login/page.tsx` |
 | `/setup-admin` | `src/app/setup-admin/page.tsx` |
 | `/students` | `src/app/students/page.tsx` |
 | `/students/:stCode` | `src/app/students/[stCode]/page.tsx` |
 
-### Layouts / loading / error files (7)
+### Layouts / loading / error files (8)
 
 | Route | File |
 | --- | --- |
@@ -282,19 +302,23 @@ The exact route, page, model, component, library, script and environment-variabl
 | `/dashboard/fees` | `src/app/dashboard/fees/loading.tsx` |
 | `/dashboard/reports/synoptic` | `src/app/dashboard/reports/synoptic/loading.tsx` |
 | `/dashboard/students` | `src/app/dashboard/students/loading.tsx` |
+| `/employee` | `src/app/employee/layout.tsx` |
 
-### Mongoose Models (37)
+### Mongoose Models (40)
 
 | Model | Collection | File |
 | --- | --- | --- |
+| AccessControlPolicy | Mongoose default | `src/models/AccessControlPolicy.ts` |
 | AuditLog | Mongoose default | `src/models/AuditLog.ts` |
 | Batch | Mongoose default | `src/models/Batch.ts` |
 | BatchCounter | batch_counters | `src/models/BatchCounter.ts` |
 | Course | Mongoose default | `src/models/Course.ts` |
 | CourseContent | Mongoose default | `src/models/CourseContent.ts` |
 | Employee | Mongoose default | `src/models/Employee.ts` |
+| EmployeeAttendance | Mongoose default | `src/models/EmployeeAttendance.ts` |
 | EmployeeConfig | Mongoose default | `src/models/EmployeeConfig.ts` |
 | EmployeeCounter | employee_counters | `src/models/EmployeeCounter.ts` |
+| EmployeeTask | Mongoose default | `src/models/EmployeeTask.ts` |
 | Enrollment | Mongoose default | `src/models/Enrollment.ts` |
 | FeeCharge | fee_charges | `src/models/FeeCharge.ts` |
 | FeeLedgerEntry | Mongoose default | `src/models/FeeLedgerEntry.ts` |
@@ -325,7 +349,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | SynopticOfficeTarget | Mongoose default | `src/models/SynopticOfficeTarget.ts` |
 | User | Mongoose default | `src/models/User.ts` |
 
-### Server Libraries & Feature Modules (63)
+### Server Libraries & Feature Modules (66)
 
 - `src/features/batches/print/printBatchSheet.ts`
 - `src/features/reports/printSynopticReport.ts`
@@ -357,6 +381,8 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/lib/fees/fee-ledger.ts`
 - `src/lib/fees/institute-fees.ts`
 - `src/lib/fees/payment-mutation.ts`
+- `src/lib/fees/receipt-data.ts`
+- `src/lib/fees/receipt-lookup.ts`
 - `src/lib/fees/student-fee-ledger.ts`
 - `src/lib/fees/student-fee-summary.ts`
 - `src/lib/format.ts`
@@ -372,6 +398,7 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/lib/import/student-import.ts`
 - `src/lib/import/workbook.ts`
 - `src/lib/ist-date.ts`
+- `src/lib/rbac.ts`
 - `src/lib/referrals/resolve-student-referral.ts`
 - `src/lib/reports/admission-payment-report.ts`
 - `src/lib/reports/synoptic-report.ts`
@@ -391,7 +418,7 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/lib/voice/routes-catalog.ts`
 - `src/lib/voice/types.ts`
 
-### Client / Shared Components (75)
+### Client / Shared Components (79)
 
 - `src/components/BrandLogo.tsx`
 - `src/components/GlobalQuickSearch.tsx`
@@ -406,6 +433,8 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/components/academics/ChipListInput.tsx`
 - `src/components/academics/SkillMultiSelect.tsx`
 - `src/components/academics/WeeklyTimetableGrid.tsx`
+- `src/components/access-control/AccessControlCenter.tsx`
+- `src/components/attendance/EmployeeAttendanceManager.tsx`
 - `src/components/courses/CourseCatalogManager.tsx`
 - `src/components/courses/CourseContentManager.tsx`
 - `src/components/courses/SeedCatalogButton.tsx`
@@ -425,6 +454,7 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/components/employees/employee-form-data.ts`
 - `src/components/employees/employee-types.ts`
 - `src/components/fees/EditFeeEntryModal.tsx`
+- `src/components/fees/StudentFeeReceipt.tsx`
 - `src/components/id-card/IdCardIssueClient.tsx`
 - `src/components/id-card/IdCardModalButton.tsx`
 - `src/components/id-card/StudentICardsClient.tsx`
@@ -466,14 +496,17 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/components/students/profile/edit-fields/StudentPersonalInfoFields.tsx`
 - `src/components/students/profile/edit-fields/StudentQualificationFields.tsx`
 - `src/components/students/profile/edit-fields/fieldTypes.ts`
+- `src/components/tasks/EmployeeTaskCommandCenter.tsx`
 - `src/components/voice/VoiceAssistantDock.tsx`
 - `src/components/voice/VoiceAssistantProvider.tsx`
 
-### Other Source Files (8)
+### Other Source Files (10)
 
 - `src/app/dashboard/logout-button.tsx`
 - `src/app/dashboard/settings/id-card-templates/studio.tsx`
 - `src/app/dashboard/students/[id]/id-card/renderer.tsx`
+- `src/app/employee/batches/[id]/EmployeeBatchAttendancePanel.tsx`
+- `src/app/employee/profile/ProfilePasswordForm.tsx`
 - `src/data/courseCatalog.ts`
 - `src/data/courseContentSeed.ts`
 - `src/instrumentation.node.ts`

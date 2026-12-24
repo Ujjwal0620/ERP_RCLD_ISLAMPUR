@@ -1,19 +1,38 @@
+import "server-only";
+
 import { SignJWT, jwtVerify } from "jose";
 import { cache } from "react";
 import { cookies } from "next/headers";
 import { getEnv } from "@/lib/env";
 import { connectToDatabase } from "@/lib/db";
 import User from "@/models/User";
+import { getAccessPolicy, normalizeRole, resolveEffectivePermissions, type AppRole } from "@/lib/rbac";
 
 export const SESSION_COOKIE = "rcld_session";
 const SESSION_TTL_SECONDS = 60 * 60 * 8;
+
+export type SessionUser = {
+  id: string;
+  name: string;
+  email: string;
+  role: AppRole;
+  permissions: string[];
+  employeeId: string;
+  employeeCode: string;
+  mustChangePassword: boolean;
+};
 
 function secretKey() {
   return new TextEncoder().encode(getEnv().AUTH_SECRET);
 }
 
-export async function createSession(user: { id: string; role: string; sessionVersion: number }) {
-  const token = await new SignJWT({ role: user.role, sv: user.sessionVersion })
+export async function createSession(user: { id: string; role: string; sessionVersion?: number; tokenVersion?: number; employeeId?: string; name?: string }) {
+  const token = await new SignJWT({
+    role: normalizeRole(user.role),
+    sv: typeof user.tokenVersion === "number" ? user.tokenVersion : (user.sessionVersion ?? 0),
+    eid: user.employeeId || "",
+    name: user.name || "",
+  })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(user.id)
     .setIssuedAt()
@@ -38,13 +57,15 @@ export async function verifySessionToken(token: string) {
     issuer: "rcld-islampur-erp", audience: "rcld-staff", algorithms: ["HS256"]
   });
   if (!payload.sub || typeof payload.sv !== "number" || typeof payload.role !== "string") return null;
-  return { userId: payload.sub, sessionVersion: payload.sv, role: payload.role };
+  return {
+    userId: payload.sub,
+    sessionVersion: payload.sv,
+    role: normalizeRole(payload.role),
+    employeeId: typeof payload.eid === "string" ? payload.eid : "",
+  };
 }
 
-// `cache` de-duplicates the session lookup inside one request. The dashboard
-// layout and the page underneath both call this; without the cache that meant
-// two identical User queries (and two JWT verifications) per navigation.
-export const getCurrentUser = cache(async () => {
+export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
   const jar = await cookies();
   const token = jar.get(SESSION_COOKIE)?.value;
   if (!token) return null;
@@ -52,9 +73,33 @@ export const getCurrentUser = cache(async () => {
     const session = await verifySessionToken(token);
     if (!session) return null;
     await connectToDatabase();
-    const user = await User.findById(session.userId).select("name email role status permissions sessionVersion").lean();
-    if (!user || user.status !== "ACTIVE" || user.sessionVersion !== session.sessionVersion || user.role !== session.role) return null;
-    return { id: String(user._id), name: user.name, email: user.email, role: user.role, permissions: user.permissions };
+    const user = await User.findById(session.userId)
+      .select("name email role status permissions sessionVersion tokenVersion permissionOverrides employeeId employeeCode isActive mustChangePassword")
+      .lean();
+    if (!user) return null;
+    const role = normalizeRole(user.role);
+    const active = (user as { isActive?: boolean }).isActive !== false && user.status === "ACTIVE";
+    const tokenVersion = typeof (user as { tokenVersion?: number }).tokenVersion === "number"
+      ? (user as { tokenVersion?: number }).tokenVersion as number
+      : (typeof user.sessionVersion === "number" ? user.sessionVersion : 0);
+    if (!active || tokenVersion !== session.sessionVersion || role !== session.role) return null;
+    const policy = await getAccessPolicy().catch(() => null);
+    const permissions = resolveEffectivePermissions({
+      role,
+      legacyPermissions: user.permissions,
+      overrides: (user as { permissionOverrides?: unknown }).permissionOverrides,
+      policy,
+    });
+    return {
+      id: String(user._id),
+      name: user.name,
+      email: user.email,
+      role,
+      permissions,
+      employeeId: (user as { employeeId?: unknown }).employeeId ? String((user as { employeeId?: unknown }).employeeId) : "",
+      employeeCode: String((user as { employeeCode?: string }).employeeCode || ""),
+      mustChangePassword: Boolean((user as { mustChangePassword?: boolean }).mustChangePassword),
+    };
   } catch {
     return null;
   }
@@ -66,8 +111,34 @@ export async function requireUser() {
   return user;
 }
 
+const LEGACY_PERMISSION_MAP: Record<string, string[]> = {
+  "dashboard.read": ["dashboard.view"],
+  "students.read": ["students.view"],
+  "students.create": ["students.create"],
+  "students.update": ["students.edit"],
+  "students.delete": ["students.delete"],
+  "students.export": ["students.export"],
+  "courses.read": ["academics.view","batches.view_all","batches.view_assigned"],
+  "courses.manage": ["academics.manage","batches.create","batches.edit","batches.delete","batches.view_all","batches.attendance","batches.progress"],
+  "employees.read": ["employees.view"],
+  "employees.write": ["employees.manage"],
+  "attendance.read": ["attendance.manage_all","attendance.view_own"],
+  "attendance.write": ["attendance.manage_all","attendance.mark_own"],
+  "fees.read": ["fees.view"],
+  "fees.write": ["fees.collect","fees.edit"],
+  "reports.read": ["reports.daily","reports.synoptic"],
+  "settings.manage": ["access_control.manage"],
+};
+
 export async function requirePermission(permission: string) {
   const user = await requireUser();
-  if (user.role !== "SUPER_ADMIN" && !user.permissions.includes(permission)) throw new Error("FORBIDDEN");
-  return user;
+  if (user.role === "SUPER_ADMIN") return user;
+  const perms = user.permissions || [];
+  if (perms.includes("*")) return user;
+  if (perms.includes(permission)) return user;
+  const mapped = LEGACY_PERMISSION_MAP[permission] || [];
+  if (mapped.some((p) => perms.includes(p))) return user;
+  // Backward compat: OFFICE_ADMIN should retain full operational access.
+  if (user.role === "OFFICE_ADMIN" && permission !== "settings.manage" && permission !== "access_control.manage") return user;
+  throw new Error("FORBIDDEN");
 }

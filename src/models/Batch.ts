@@ -43,6 +43,9 @@ const schema = new Schema(
     room: { type: String, default: "", trim: true, maxlength: 80 },
     notes: { type: String, default: "", trim: true, maxlength: 2000 },
     schedule: { type: [slotSchema], default: [] },
+    // Additive creator metadata (never breaks existing batches)
+    createdByEmployeeId: { type: Schema.Types.ObjectId, ref: "Employee", default: null, index: true },
+    createdByUserId: { type: Schema.Types.ObjectId, ref: "User", default: null },
     active: { type: Boolean, default: true, index: true },
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
     updatedBy: { type: Schema.Types.ObjectId, ref: "User" },

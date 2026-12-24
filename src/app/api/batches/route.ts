@@ -258,6 +258,8 @@ export async function POST(request: Request) {
           code: finalCode,
           batchCode: finalCode,
           branchId: "ISLAMPUR",
+          createdByEmployeeId: actor.employeeId || null,
+          createdByUserId: actor.id,
           name: data.name,
           courseId,
           courseCode,

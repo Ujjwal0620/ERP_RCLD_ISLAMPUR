@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Download, Printer, Save, Search } from "lucide-react";
-import FeeReceiptSheet, { type FeeReceiptData, type FeeReceiptBreakup } from "@/components/students/FeeReceiptSheet";
+import StudentFeeReceipt from "@/components/fees/StudentFeeReceipt";
+import type { ReceiptCopyMode, StudentFeeReceiptData } from "@/lib/fees/receipt-data";
 import { formatINR } from "@/lib/format";
 
 type SearchResult = { stCode: string; name: string; course: string; phone: string };
@@ -22,7 +23,7 @@ type OtherFees = Record<OtherFeeKey, number>;
 type LedgerResponse = {
   ok?: boolean;
   error?: string;
-  student?: { name: string; course: string; stCode: string };
+  student?: { name: string; course: string; stCode: string; courseDuration?: string };
   settings?: { lateFineAmountPerMonth: number; lateFineCutoffDay: number };
   ledger?: {
     course: { total: number; payable: number; paid: number; due: number; admissionFeePaid: number; installmentFeePaid: number };
@@ -30,7 +31,7 @@ type LedgerResponse = {
   };
 };
 
-type Props = { initialStCode?: string; initialName?: string; initialCourse?: string; initialTotalFee?: number; initialDueAmount?: number; profileMode?: boolean };
+type Props = { initialStCode?: string; initialName?: string; initialCourse?: string; initialCourseDuration?: string; initialTotalFee?: number; initialDueAmount?: number; profileMode?: boolean };
 
 const today = () => {
   const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
@@ -89,10 +90,12 @@ export function printFeeReceipt() {
     return;
   }
   const printCss = `
-    @page{size:A4 portrait;margin:5mm}
+    @page{size:A4 portrait;margin:6mm}
     html,body{margin:0;padding:0;background:#fff}
-    .rcld-fee-sheet{box-shadow:none!important;margin:0 auto!important;width:198mm!important;max-width:198mm!important;min-height:0!important;border-width:1px!important;break-inside:avoid!important;page-break-inside:avoid!important;font-size:10px!important}
-    .rcld-fee-sheet *{print-color-adjust:exact;-webkit-print-color-adjust:exact}
+    .sfr-sheet,.sfr-double-wrap{box-shadow:none!important;margin:0 auto!important;width:198mm!important;max-width:198mm!important;break-inside:avoid!important;page-break-inside:avoid!important}
+    .sfr-outer{min-height:0!important;max-height:136mm!important}
+    .sfr-double-wrap .sfr-outer{max-height:128mm!important}
+    .sfr-sheet *,.sfr-double-wrap *{print-color-adjust:exact!important;-webkit-print-color-adjust:exact!important}
   `;
   doc.open();
   doc.write(`<!doctype html><html><head><meta charset="utf-8"><style>${collectPrintStyles()}\n${printCss}</style></head><body>${source.outerHTML}</body></html>`);
@@ -109,7 +112,7 @@ export function printFeeReceipt() {
   else win.onload = () => window.setTimeout(run, 150);
 }
 
-export default function FeeReceiptWorkspace({ initialStCode = "", initialName = "", initialCourse = "", initialTotalFee = 0, initialDueAmount = 0, profileMode = false }: Props) {
+export default function FeeReceiptWorkspace({ initialStCode = "", initialName = "", initialCourse = "", initialCourseDuration = "", initialTotalFee = 0, initialDueAmount = 0, profileMode = false }: Props) {
   const router = useRouter();
   const [query, setQuery] = useState(initialStCode);
   const [results, setResults] = useState<SearchResult[]>([]);
@@ -118,6 +121,8 @@ export default function FeeReceiptWorkspace({ initialStCode = "", initialName = 
   const [paymentDate, setPaymentDate] = useState(today());
   const [studentName, setStudentName] = useState(initialName);
   const [course, setCourse] = useState(initialCourse);
+  const [courseDuration, setCourseDuration] = useState(initialCourseDuration);
+  const [copyMode, setCopyMode] = useState<ReceiptCopyMode>("single");
   const [installmentMonth, setInstallmentMonth] = useState("");
   const [paymentMode, setPaymentMode] = useState("CASH");
   const [referenceNumber, setReferenceNumber] = useState("");
@@ -145,8 +150,6 @@ export default function FeeReceiptWorkspace({ initialStCode = "", initialName = 
   const othersTotal = OTHER_HEADS.reduce((sum, head) => sum + (otherEnabled[head.key] ? Number(otherFees[head.key] || 0) : 0), 0);
   const grandTotal = mainTotal + othersTotal;
   const courseDue = Number(ledger.ledger?.course.due ?? initialDueAmount ?? 0);
-  const dueAfter = Math.max(0, courseDue - mainTotal);
-  const settings = ledger.settings ?? { lateFineAmountPerMonth: 50, lateFineCutoffDay: 11 };
 
   const loadLedger = useCallback(async (stCode: string) => {
     if (!stCode) return;
@@ -159,6 +162,7 @@ export default function FeeReceiptWorkspace({ initialStCode = "", initialName = 
         totalFee: data.ledger?.course.total || current.totalFee,
         dueAmount: data.ledger?.course.due ?? current.dueAmount,
       }));
+      if (data.student?.courseDuration) setCourseDuration(String(data.student.courseDuration));
     } catch {
       setLedger({});
     }
@@ -300,36 +304,39 @@ export default function FeeReceiptWorkspace({ initialStCode = "", initialName = 
     }
   }
 
-  const breakup: FeeReceiptBreakup = {
+  const courseFeeTotal = Number(ledger.ledger?.course.total ?? totals.totalFee ?? 0);
+  const coursePaidSoFar = Number(ledger.ledger?.course.paid ?? 0);
+  // "Fees Paid Till Date" on a live preview: include what has been saved so far
+  // plus the current (unsaved) main-fee entry, so the preview matches what the
+  // receipt will show after saving. (Main fee only; Others never reduce course due.)
+  const previewPaidTillDate = coursePaidSoFar + mainTotal;
+  const previewDue = Math.max(0, courseFeeTotal - previewPaidTillDate);
+
+  const receipt: StudentFeeReceiptData = {
+    studentName,
+    stCode: selected?.stCode || initialStCode || "",
+    courseName: course,
+    courseDuration,
+    paymentDate,
+    receiptNo,
+    courseFee: courseFeeTotal,
+    feesPaidTillDate: previewPaidTillDate,
+    amountDue: previewDue,
+    paymentMode,
+    transactionId: paymentMode === "ONLINE" ? transactionId : "",
+    installmentMonth,
     admissionFee: Number(admissionFee || 0),
-    installment: Number(installmentFee || 0),
+    installmentFee: Number(installmentFee || 0),
     registrationFee: otherEnabled.registrationFee ? Number(otherFees.registrationFee || 0) : 0,
-    idCardFee: otherEnabled.idCard ? Number(otherFees.idCard || 0) : 0,
     labCharge: otherEnabled.labCharge ? Number(otherFees.labCharge || 0) : 0,
     lateFine: otherEnabled.lateFine ? Number(otherFees.lateFine || 0) : 0,
+    idCard: otherEnabled.idCard ? Number(otherFees.idCard || 0) : 0,
     examFee: otherEnabled.examFee ? Number(otherFees.examFee || 0) : 0,
     kits: otherEnabled.kits ? Number(otherFees.kits || 0) : 0,
     certificateCorrection: otherEnabled.certificateCorrection ? Number(otherFees.certificateCorrection || 0) : 0,
-    other: 0,
-  };
-
-  const receipt: FeeReceiptData = {
-    studentName,
-    stCode: selected?.stCode || "",
-    course,
-    receiptNo,
-    paymentDate,
-    breakup,
-    installmentMonth,
-    paymentMode,
-    referenceNumber,
-    transactionId,
+    legacyOther: 0,
+    totalAmount: grandTotal,
     note,
-    totalFees: totals.totalFee,
-    dueAmount: dueAfter,
-    courseFeeDueAfter: dueAfter,
-    lateFinePerMonth: settings.lateFineAmountPerMonth,
-    fineStartDay: settings.lateFineCutoffDay,
   };
 
   return <div className="fee-entry-workspace">
@@ -356,7 +363,7 @@ export default function FeeReceiptWorkspace({ initialStCode = "", initialName = 
           </div>
           <div className="fee-due-preview">
             <span>Current course fee due</span><b>{formatINR(courseDue)}</b>
-            <span>Course fee due after this payment</span><b className={dueAfter === 0 ? "ok" : ""}>{formatINR(dueAfter)}</b>
+            <span>Course fee due after this payment</span><b className={previewDue === 0 ? "ok" : ""}>{formatINR(previewDue)}</b>
           </div>
         </div>
 
@@ -386,9 +393,18 @@ export default function FeeReceiptWorkspace({ initialStCode = "", initialName = 
           <div className="fee-summary-grand"><span>Grand Total Receipt Amount</span><b>{formatINR(grandTotal)}</b></div>
         </div>
         {message && <p className={/saved/i.test(message) ? "toast-message" : "form-error"}>{message}</p>}
-        <div className="form-actions"><button type="button" className="primary-action" disabled={busy} onClick={() => void save()}><Save size={15} /> {saved ? "Receipt saved" : "Save receipt"}</button><button type="button" className="secondary-action" onClick={printFeeReceipt}><Printer size={15} /> Print / Save as PDF</button><button type="button" className="secondary-action" disabled={busy} onClick={() => void exportPayments()}>{busy ? "Exporting…" : <><Download size={15} /> Export Excel</>}</button></div>
+        <div className="form-actions"><button type="button" className="primary-action" disabled={busy} onClick={() => void save()}><Save size={15} /> {saved ? "Receipt saved" : "Save receipt"}</button><button type="button" className="secondary-action" onClick={printFeeReceipt}><Printer size={15} /> Print Receipt (Half-A4)</button><button type="button" className="secondary-action" disabled={busy} onClick={() => void exportPayments()}>{busy ? "Exporting…" : <><Download size={15} /> Export Excel</>}</button></div>
       </div>
     </div>
-    <div className="fee-entry-preview"><span className="eyebrow">LIVE PREVIEW · FITS HALF A4 (198 × 140 mm)</span><FeeReceiptSheet data={receipt} /></div>
+    <div className="fee-entry-preview">
+      <div className="fee-receipt-preview-head">
+        <span className="eyebrow">LIVE PREVIEW · HALF-A4 (210 × 148 mm)</span>
+        <div className="fee-receipt-copy-toggle print:hidden">
+          <label className={copyMode === "single" ? "active" : ""}><input type="radio" name="copyMode" checked={copyMode === "single"} onChange={() => setCopyMode("single")} /> Single Copy (Half-A4)</label>
+          <label className={copyMode === "double" ? "active" : ""}><input type="radio" name="copyMode" checked={copyMode === "double"} onChange={() => setCopyMode("double")} /> 2-Up (Student + Office on A4)</label>
+        </div>
+      </div>
+      <StudentFeeReceipt data={receipt} mode={copyMode} />
+    </div>
   </div>;
 }

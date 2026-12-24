@@ -176,6 +176,7 @@ export async function GET(_request: Request, { params }: Params) {
         id: String(student._id),
         name: String(student.cleanName || student.fullName || student.studentName || ""),
         course,
+        courseDuration: String((student as Record<string, unknown>).courseDuration ?? (courseMaster as Record<string, unknown> | null)?.durationLabel ?? (courseDurationMonths ? (courseDurationMonths + " Months") : "")),
         admissionDate: student.admissionDate ?? student.dateOfAdmission ?? null,
       },
       settings: {

@@ -76,7 +76,7 @@ export default async function EmployeeHomePage() {
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
         <div className="notice-panel" style={{ margin: 0, flex: 1 }}>
           <b>{attStatus}</b>
-          <p>Punch In: {fmtIstTime((att?.punchIn as string | Date | null) || null)} · Punch Out: {fmtIstTime((att?.punchOut as string | Date | null) || null)} · Status: {String(att?.status || "Not marked")}</p>
+          <p>Punch in: {fmtIstTime((att?.punchIn as string | Date | null) || null)} · Punch Out: {fmtIstTime((att?.punchOut as string | Date | null) || null)} · Status: {String(att?.status || "Not marked")}</p>
         </div>
       </div>
     </section>

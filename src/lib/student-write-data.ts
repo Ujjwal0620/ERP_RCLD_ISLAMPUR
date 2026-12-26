@@ -1,3 +1,5 @@
+import mongoose from "mongoose";
+
 export const STUDENT_STRING_FIELDS = [
   "fullName", "studentName", "applicantName", "fatherName", "fatherOrHusbandName", "motherName",
   "nationality", "gender", "sex", "aadhaarNumber", "photoUrl", "signatureUrl",
@@ -122,6 +124,33 @@ export function pickStudentWriteData(
   for (const key of STUDENT_BOOLEAN_FIELDS) {
     const value = get(key);
     if (value !== undefined && value !== null && value !== "") data[key] = value === true || value === "true";
+  }
+
+  // Multi-batch membership whitelist. Student schema is `strict: "throw"`, so
+  // any edit form posting existing membership values must be allowed through.
+  // Legacy `batchId`/`batchCode` mirror `batchIds[0]`/`batchCodes[0]`.
+  if (
+    body.batchIds !== undefined || body.batchCodes !== undefined ||
+    body.batchId !== undefined || body.batchCode !== undefined
+  ) {
+    const toId = (value: unknown) => {
+      const text = String(value ?? "").trim();
+      return mongoose.isValidObjectId(text) ? text : "";
+    };
+    const rawIds = Array.isArray(body.batchIds) ? body.batchIds : body.batchIds ? [body.batchIds] : [];
+    const ids = [...new Set([...rawIds, body.batchId].map(toId).filter(Boolean))];
+    const rawCodes = Array.isArray(body.batchCodes) ? body.batchCodes : body.batchCodes ? [body.batchCodes] : [];
+    const codes = [...new Set(
+      [...rawCodes, body.batchCode].map((value) => String(value ?? "").trim().toUpperCase()).filter(Boolean)
+    )];
+    data.batchIds = ids.map((id) => new mongoose.Types.ObjectId(id));
+    data.batchCodes = codes;
+    if (body.batchId !== undefined || body.batchIds !== undefined) {
+      data.batchId = ids[0] ? new mongoose.Types.ObjectId(ids[0]) : null;
+    }
+    if (body.batchCode !== undefined || body.batchCodes !== undefined) {
+      data.batchCode = codes[0] || "";
+    }
   }
 
   if (Array.isArray(body.qualifications)) {

@@ -94,10 +94,10 @@ The exact route, page, model, component, library, script and environment-variabl
 > **Auto-generated inventory — do not edit this block by hand.**
 > Run `npm run context:update` after adding or removing routes, models, pages, components, scripts, or environment variables. `npm run context:check` fails when this block is stale.
 
-- **Source commit:** `cefb228` (branch `main`)
-- **Generated at:** `2026-12-24T06:13:49.065Z`
+- **Source commit:** `dbb8a84` (branch `main`)
+- **Generated at:** `2026-12-26T07:26:06.997Z`
 - **Package:** `rcld-islampur-erp@0.2.0` · Node `>=20.9.0`
-- **Source size:** 353 files / 54,952 lines under `src/`; 18 docs; 7 scripts.
+- **Source size:** 361 files / 58,576 lines under `src/`; 18 docs; 7 scripts.
 
 ### Stack (from package.json)
 
@@ -133,7 +133,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | tsx | ^4.20.6 |
 | typescript | ^5.9.3 |
 
-### API Routes (96)
+### API Routes (98)
 
 | Methods | Endpoint | File |
 | --- | --- | --- |
@@ -175,6 +175,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | GET | `/api/dashboard/range/export` | `src/app/api/dashboard/range/export/route.ts` |
 | POST | `/api/dev/seed-course-content` | `src/app/api/dev/seed-course-content/route.ts` |
 | GET, POST | `/api/employee-attendance` | `src/app/api/employee-attendance/route.ts` |
+| GET | `/api/employee/batches` | `src/app/api/employee/batches/route.ts` |
 | GET, POST | `/api/employee/batches/:id/attendance` | `src/app/api/employee/batches/[id]/attendance/route.ts` |
 | GET | `/api/employee/tasks` | `src/app/api/employee/tasks/route.ts` |
 | PATCH | `/api/employee/tasks/:id` | `src/app/api/employee/tasks/[id]/route.ts` |
@@ -206,6 +207,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | GET, POST | `/api/referrals` | `src/app/api/referrals/route.ts` |
 | DELETE, GET, PATCH, PUT | `/api/referrals/:id` | `src/app/api/referrals/[id]/route.ts` |
 | GET | `/api/reports/:report` | `src/app/api/reports/[report]/route.ts` |
+| GET | `/api/reports/daily-student-summary` | `src/app/api/reports/daily-student-summary/route.ts` |
 | GET | `/api/reports/synoptic` | `src/app/api/reports/synoptic/route.ts` |
 | GET | `/api/reports/synoptic/export` | `src/app/api/reports/synoptic/export/route.ts` |
 | GET, PUT | `/api/reports/synoptic/targets` | `src/app/api/reports/synoptic/targets/route.ts` |
@@ -349,7 +351,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | SynopticOfficeTarget | Mongoose default | `src/models/SynopticOfficeTarget.ts` |
 | User | Mongoose default | `src/models/User.ts` |
 
-### Server Libraries & Feature Modules (66)
+### Server Libraries & Feature Modules (69)
 
 - `src/features/batches/print/printBatchSheet.ts`
 - `src/features/reports/printSynopticReport.ts`
@@ -363,6 +365,7 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/lib/academics/student-batches.ts`
 - `src/lib/academics/student-code.ts`
 - `src/lib/auth.ts`
+- `src/lib/batches/membership.ts`
 - `src/lib/course-options.ts`
 - `src/lib/data-safety.ts`
 - `src/lib/db-dns.ts`
@@ -371,6 +374,7 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/lib/employee-import.ts`
 - `src/lib/employee-normalize.ts`
 - `src/lib/employee.ts`
+- `src/lib/employee/day-batches.ts`
 - `src/lib/ensure-indexes.ts`
 - `src/lib/env.ts`
 - `src/lib/export/dashboard-export.ts`
@@ -401,6 +405,7 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/lib/rbac.ts`
 - `src/lib/referrals/resolve-student-referral.ts`
 - `src/lib/reports/admission-payment-report.ts`
+- `src/lib/reports/daily-student-report.ts`
 - `src/lib/reports/synoptic-report.ts`
 - `src/lib/student-date.ts`
 - `src/lib/student-import/course-fee-rules.ts`
@@ -418,7 +423,7 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/lib/voice/routes-catalog.ts`
 - `src/lib/voice/types.ts`
 
-### Client / Shared Components (79)
+### Client / Shared Components (82)
 
 - `src/components/BrandLogo.tsx`
 - `src/components/GlobalQuickSearch.tsx`
@@ -446,6 +451,8 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/components/dashboard/DashboardRangePanel.tsx`
 - `src/components/dashboard/DashboardSynopticCard.tsx`
 - `src/components/dashboard/RecentAdmissionsCard.tsx`
+- `src/components/employee/EmployeeDayBatches.tsx`
+- `src/components/employee/EmployeeWelcomeBanner.tsx`
 - `src/components/employees/EmployeeConfigModal.tsx`
 - `src/components/employees/EmployeeDirectory.tsx`
 - `src/components/employees/EmployeeForm.tsx`
@@ -462,6 +469,7 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/components/import/PhotoManagerClient.tsx`
 - `src/components/marketing/MarketingCrmClient.tsx`
 - `src/components/referrals/ReferralDirectoryClient.tsx`
+- `src/components/reports/DailyStudentSummaryCard.tsx`
 - `src/components/reports/SynopticReportClient.tsx`
 - `src/components/students/BulkStudentImportClient.tsx`
 - `src/components/students/BulkStudentPhotoUpload.tsx`

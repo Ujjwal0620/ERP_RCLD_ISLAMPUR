@@ -8,6 +8,7 @@ import DashboardAuditClient, {
   type StudentAuditRow,
 } from "@/components/dashboard/DashboardAuditClient";
 import DailyReportPanel from "@/components/dashboard/DailyReportPanel";
+import DailyStudentSummaryCard from "@/components/reports/DailyStudentSummaryCard";
 import DashboardExportPanel from "@/components/dashboard/DashboardExportPanel";
 import DashboardSynopticCard from "@/components/dashboard/DashboardSynopticCard";
 import DashboardPeriodPicker from "@/components/dashboard/DashboardPeriodPicker";
@@ -458,6 +459,8 @@ export default async function DashboardPage({
 
       <DashboardSynopticCard />
 
+      <DailyStudentSummaryCard scope="admin" />
+
       <DailyReportPanel />
 
       <div className="notice-panel known-conflicts">
@@ -609,11 +612,11 @@ export default async function DashboardPage({
       <div className="dashboard-lower-grid">
         <RecentAdmissionsCard rows={recentRows} />
         <div className="dashboard-audit-column">
-          <DashboardAuditClient
+          {/* <DashboardAuditClient
             noFees={noFeeRows}
             incomplete={incompleteRows}
             conflicts={conflictRows}
-          />
+          /> */}
         </div>
       </div>
     </section>

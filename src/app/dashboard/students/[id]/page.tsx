@@ -690,6 +690,10 @@ export default async function StudentProfilePage({
             status={String(raw.status || "")}
             currentBatchId={String(raw.batchId || (Array.isArray(raw.batchIds) ? raw.batchIds[0] : "") || "")}
             currentBatchCode={String(raw.batchCode || "")}
+            currentBatchCodes={[...new Set([
+              ...(Array.isArray(raw.batchCodes) ? (raw.batchCodes as unknown[]).map((code) => String(code ?? "").trim().toUpperCase()) : []),
+              ...(raw.batchCode ? [String(raw.batchCode).trim().toUpperCase()] : []),
+            ].filter(Boolean))]}
           />
           <div className="student-form-grid">
             <StudentContactHistory studentId={studentId} />

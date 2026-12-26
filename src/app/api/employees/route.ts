@@ -3,6 +3,11 @@ import { z } from "zod";
 import { connectToDatabase } from "@/lib/db";
 import { requirePermission } from "@/lib/auth";
 import Employee from "@/models/Employee";
+import EmployeeAttendance from "@/models/EmployeeAttendance";
+import EmployeeTask from "@/models/EmployeeTask";
+import User from "@/models/User";
+import Batch from "@/models/Batch";
+import { todayIstDate } from "@/lib/ist-date";
 import { ensureEmployeeConfig } from "@/lib/employee";
 import {
   applyPortalPassword,
@@ -63,7 +68,8 @@ export async function GET(request: Request) {
       ];
     }
 
-    const [rawItems, total, departments, activeCount, probationCount, salaryAgg] = await Promise.all([
+    const today = todayIstDate();
+    const [rawItems, total, departments, activeCount, probationCount, salaryAgg, totalStaff, presentToday, tasksCompletedToday, portalLoginsActive] = await Promise.all([
       Employee.find(filter)
         .select("-portalAccess.passwordHash")
         .sort({ createdAt: -1, _id: -1 })
@@ -86,16 +92,75 @@ export async function GET(request: Request) {
         { $project: { net: { $max: [0, { $subtract: [{ $add: ["$basicSalary", "$allowanceTotal"] }, "$deductionTotal"] }] } } },
         { $group: { _id: null, total: { $sum: "$net" } } },
       ]),
+      Employee.countDocuments({ isDeleted: false }),
+      EmployeeAttendance.countDocuments({ date: today, status: { $in: ["Present", "Half Day"] } }),
+      EmployeeTask.countDocuments({ taskDate: today, status: "COMPLETED", isDeleted: { $ne: true } }),
+      User.countDocuments({ role: "EMPLOYEE", status: "ACTIVE" }),
     ]);
+
+    const pageIds = (rawItems as Array<Record<string, unknown>>).map((item) => item._id);
+    const [attendanceRows, users, batches] = await Promise.all([
+      pageIds.length
+        ? EmployeeAttendance.find({ employeeId: { $in: pageIds }, date: today }).select("employeeId status punchIn").lean()
+        : Promise.resolve([]),
+      User.find({ role: "EMPLOYEE" }).select("employeeId status").lean(),
+      Batch.find({ active: { $ne: false }, status: { $nin: ["COMPLETED", "CANCELLED"] } })
+        .select("facultyId facultyIds schedule.facultyId")
+        .limit(1000)
+        .lean(),
+    ]);
+
+    const attendanceByEmployee = new Map<string, string>();
+    for (const row of attendanceRows as Array<Record<string, unknown>>) {
+      attendanceByEmployee.set(String(row.employeeId), String(row.status || (row.punchIn ? "Present" : "Not Marked")));
+    }
+    const userStatusByEmployee = new Map<string, string>();
+    for (const row of users as Array<Record<string, unknown>>) {
+      if (row.employeeId) userStatusByEmployee.set(String(row.employeeId), String(row.status || ""));
+    }
+    const batchCountByEmployee = new Map<string, number>();
+    for (const batch of batches as Array<Record<string, unknown>>) {
+      const keys = new Set<string>();
+      if (batch.facultyId) keys.add(String(batch.facultyId));
+      if (Array.isArray(batch.facultyIds)) for (const id of batch.facultyIds) if (id) keys.add(String(id));
+      if (Array.isArray(batch.schedule)) {
+        for (const slot of batch.schedule as Array<Record<string, unknown>>) {
+          if (slot?.facultyId) keys.add(String(slot.facultyId));
+        }
+      }
+      for (const key of keys) batchCountByEmployee.set(key, (batchCountByEmployee.get(key) || 0) + 1);
+    }
 
     const monthlyPayrollEstimate = Number(salaryAgg?.[0]?.total ?? 0);
 
     return NextResponse.json({
-      items: rawItems.map((item) => publicEmployee(item as unknown as Record<string, unknown>, { maskSensitive: true })),
+      items: (rawItems as Array<Record<string, unknown>>).map((item) => {
+        const id = String(item._id ?? "");
+        const pub = publicEmployee(item, { maskSensitive: true });
+        const userStatus = userStatusByEmployee.get(id);
+        const portalEnabled = Boolean(pub.portalAccess?.enabled);
+        const portalLoginStatus = !portalEnabled
+          ? "No Login"
+          : userStatus === "DISABLED"
+            ? "Suspended"
+            : userStatus === "ACTIVE"
+              ? "Active"
+              : "No Login";
+        return {
+          ...pub,
+          assignedBatchCount: batchCountByEmployee.get(id) || 0,
+          attendanceToday: attendanceByEmployee.get(id) || "Not Marked",
+          portalLoginStatus,
+        };
+      }),
       pagination: { page, limit, total, pages: Math.ceil(total / limit) || 1 },
       summary: {
         totalActive: activeCount,
         totalProbation: probationCount,
+        totalStaff,
+        presentToday,
+        tasksCompletedToday,
+        portalLoginsActive,
         departmentsCount: departments.filter(Boolean).length,
         monthlyPayrollEstimate,
       },

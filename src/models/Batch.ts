@@ -35,6 +35,8 @@ const schema = new Schema(
     courseCode: { type: String, default: "", trim: true, uppercase: true, index: true },
     courseName: { type: String, default: "", trim: true, maxlength: 180 },
     facultyId: { type: Schema.Types.ObjectId, ref: "Employee", index: true },
+    // Additive legacy/secondary faculty array (safe on older documents).
+    facultyIds: { type: [{ type: Schema.Types.ObjectId, ref: "Employee" }], default: [] },
     facultyName: { type: String, default: "", trim: true, maxlength: 160 },
     startDate: { type: Date, default: null },
     endDate: { type: Date, default: null },
@@ -55,6 +57,8 @@ const schema = new Schema(
 
 schema.index({ courseCode: 1, name: 1 });
 schema.index({ status: 1, active: 1, createdAt: -1 });
+schema.index({ facultyIds: 1 }, { name: "batch_faculty_ids" });
+schema.index({ "schedule.facultyId": 1 }, { name: "batch_slot_faculty_id" });
 
 export type BatchDocument = InferSchemaType<typeof schema>;
 const Batch = (mongoose.models.Batch as Model<BatchDocument>) || mongoose.model<BatchDocument>("Batch", schema);

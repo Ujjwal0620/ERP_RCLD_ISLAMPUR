@@ -35,14 +35,33 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const date = (url.searchParams.get("date") || todayIstDate()).trim();
     const status = (url.searchParams.get("status") || "").trim().toUpperCase();
+    const priority = (url.searchParams.get("priority") || "").trim().toUpperCase();
+    const department = (url.searchParams.get("department") || "").trim();
+    const employeeId = (url.searchParams.get("employeeId") || "").trim();
+    const q = (url.searchParams.get("q") || "").trim();
+    const from = (url.searchParams.get("from") || "").trim();
+    const to = (url.searchParams.get("to") || "").trim();
 
     const filter: Record<string, unknown> = { isDeleted: { $ne: true } };
-    if (/^\d{4}-\d{2}-\d{2}$/.test(date)) filter.taskDate = date;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(from) && /^\d{4}-\d{2}-\d{2}$/.test(to)) {
+      filter.taskDate = { $gte: from, $lte: to };
+    } else if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      filter.taskDate = date;
+    }
     if (status) filter.status = status;
+    if (priority) filter.priority = priority;
+    if (department) filter.department = department;
+    if (employeeId) filter.assignedToEmployeeId = employeeId;
+    if (q) {
+      const safe = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const regex = new RegExp(safe, "i");
+      filter.$or = [{ title: regex }, { description: regex }, { assignedToName: regex }, { category: regex }];
+    }
 
-    const [tasks, employees] = await Promise.all([
+    const [tasks, employees, overdue] = await Promise.all([
       EmployeeTask.find(filter).sort({ priority: -1, createdAt: -1 }).limit(1000).lean(),
       Employee.find({ isDeleted: false }).select("_id employeeId fullName department designation status").sort({ fullName: 1 }).lean(),
+      EmployeeTask.countDocuments({ isDeleted: { $ne: true }, taskDate: { $lt: todayIstDate() }, status: { $in: ["PENDING", "IN_PROGRESS", "ON_HOLD"] } }),
     ]);
 
     const byEmployee: Record<string, { employeeId: string; employeeMongoId: string; name: string; department: string; designation: string; total: number; completed: number; inProgress: number; pending: number; tasks: unknown[] }> = {};
@@ -68,7 +87,14 @@ export async function GET(request: Request) {
       if (row.status === "COMPLETED") rec.completed += 1;
       else if (row.status === "IN_PROGRESS") rec.inProgress += 1;
       else if (row.status === "PENDING" || row.status === "ON_HOLD") rec.pending += 1;
-      if (rec.tasks.length < 20) rec.tasks.push({ id: String(row._id), title: String(row.title || ""), status: String(row.status || ""), priority: String(row.priority || ""), allDay: Boolean(row.allDay), startTime: String(row.startTime || ""), endTime: String(row.endTime || "") });
+      if (rec.tasks.length < 40) rec.tasks.push({
+        id: String(row._id), title: String(row.title || ""), description: String(row.description || ""),
+        category: String(row.category || "General"), status: String(row.status || ""), priority: String(row.priority || ""),
+        allDay: Boolean(row.allDay), startTime: String(row.startTime || ""), endTime: String(row.endTime || ""),
+        checklist: Array.isArray(row.checklist) ? row.checklist : [],
+        employeeRemark: String(row.employeeRemark || ""), adminRemark: String(row.adminRemark || ""),
+        taskDate: String(row.taskDate || ""),
+      });
     }
 
     const taskRows = tasks as Array<Record<string, unknown>>;
@@ -78,6 +104,7 @@ export async function GET(request: Request) {
       inProgress: taskRows.filter((t) => t.status === "IN_PROGRESS").length,
       pending: taskRows.filter((t) => t.status === "PENDING").length,
       onHold: taskRows.filter((t) => t.status === "ON_HOLD").length,
+      overdue,
     };
 
     return NextResponse.json({

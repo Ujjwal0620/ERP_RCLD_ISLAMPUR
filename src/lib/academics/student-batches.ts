@@ -167,12 +167,21 @@ export async function countBatchStudentsForMany(batches: BatchLike[]): Promise<M
     ids.length
       ? Student.aggregate([
           { $match: { $or: [{ batchId: { $in: objectIds } }, { batchIds: { $in: objectIds } }] } },
-          // One student = one batch: prefer the single `batchId` alias, then the
-          // first array entry. This also stops a legacy multi-array row from
-          // being counted in several batches.
-          { $project: { key: { $ifNull: ["$batchId", { $arrayElemAt: ["$batchIds", 0] }] } } },
-          { $match: { key: { $in: objectIds } } },
-          { $group: { _id: "$key", count: { $sum: 1 } } },
+          // Multi-batch safe: a student is counted at most once per batch,
+          // but can legitimately appear in every batch listed in `batchIds`.
+          {
+            $project: {
+              keys: {
+                $setUnion: [
+                  { $ifNull: ["$batchIds", []] },
+                  { $cond: [{ $ifNull: ["$batchId", false] }, ["$batchId"], []] },
+                ],
+              },
+            },
+          },
+          { $unwind: "$keys" },
+          { $match: { keys: { $in: objectIds } } },
+          { $group: { _id: "$keys", count: { $sum: 1 } } },
         ]).catch(() => [])
       : Promise.resolve([]),
     codes.length
@@ -246,12 +255,14 @@ function studentCode(student: StudentBatchLike): string {
 }
 
 /**
- * Assigns students to one batch under the single-batch rule.
+ * Assigns students to a batch under the multi-batch rule.
  *
- * - A student already in this exact batch is skipped (and normalised if a
- *   legacy row still carries extra links).
- * - A student assigned to another batch is NOT moved silently: the whole
- *   request fails with `ALREADY_ASSIGNED` so the UI can point at Shift Batch.
+ * - A student already in this exact batch is skipped (and membership arrays
+ *   normalised if a legacy row still carried inconsistent aliases).
+ * - A student in other batches KEEPS all of them; this batch is ADDED to
+ *   `batchIds`/`batchCodes` (duplicate enrollment in the same batch is skipped).
+ * - `batchId`/`batchCode`/`batch` continue to mirror the primary active batch
+ *   (`batchIds[0]`) so synoptic report attribution stays unchanged.
  * - Capacity is enforced for the students actually being added.
  */
 export async function addStudentsToBatch(input: {
@@ -285,104 +296,9 @@ export async function addStudentsToBatch(input: {
 
   const toAdd: typeof students = [];
   const alreadyInTarget: typeof students = [];
-  const otherIdCandidates: Array<{ student: (typeof students)[number]; ids: string[] }> = [];
-  const legacyCandidates: Array<{ student: (typeof students)[number]; codes: string[] }> = [];
-  const conflicts: BatchAssignmentConflict[] = [];
-
   for (const student of students) {
-    if (isStudentInBatch(student as StudentBatchLike, input.batch)) {
-      alreadyInTarget.push(student);
-      continue;
-    }
-
-    const membership = batchMembershipOf(student as StudentBatchLike);
-
-    if (membership.ids.length) {
-      const otherIds = membership.ids.filter((id) => id !== targetId);
-      if (otherIds.length) {
-        otherIdCandidates.push({ student, ids: otherIds });
-      } else {
-        toAdd.push(student);
-      }
-      continue;
-    }
-
-    // No ObjectId link: resolve the legacy code against real batches so a stale
-    // snapshot cannot permanently block an otherwise unassigned student.
-    const codes = membership.codes.filter((code) => code !== targetCode);
-    if (!codes.length) {
-      toAdd.push(student);
-      continue;
-    }
-    legacyCandidates.push({ student, codes });
-  }
-
-  const candidateIdValues = [...new Set(otherIdCandidates.flatMap((item) => item.ids))]
-    .filter((id) => mongoose.isValidObjectId(id));
-  const candidateCodes = [...new Set(legacyCandidates.flatMap((item) => item.codes))];
-
-  const [idOwners, codeOwners] = await Promise.all([
-    candidateIdValues.length
-      ? Batch.find({ _id: { $in: candidateIdValues } }).select("_id code batchCode name").lean()
-      : Promise.resolve([]),
-    candidateCodes.length
-      ? Batch.find({
-          active: { $ne: false },
-          $or: [{ code: { $in: candidateCodes } }, { batchCode: { $in: candidateCodes } }],
-        })
-          .select("_id code batchCode name")
-          .lean()
-      : Promise.resolve([]),
-  ]);
-
-  const ownerById = new Map<string, (typeof idOwners)[number]>();
-  for (const owner of idOwners) ownerById.set(String(owner._id), owner);
-  const ownerByCode = new Map<string, (typeof codeOwners)[number]>();
-  for (const owner of codeOwners) ownerByCode.set(batchCodeOf(owner as BatchLike), owner);
-
-  for (const { student, ids } of otherIdCandidates) {
-    // A pointer to a deleted batch is stale, not a second live batch.
-    const owner = ids.map((id) => ownerById.get(id)).find(Boolean);
-    if (owner && String(owner._id) !== targetId) {
-      conflicts.push({
-        studentId: String(student._id),
-        name: studentDisplayName(student as StudentBatchLike),
-        stCode: studentCode(student as StudentBatchLike),
-        currentBatchId: String(owner._id),
-        currentBatchCode: String(owner.code || owner.batchCode || ""),
-        currentBatchName: String(owner.name || ""),
-      });
-    } else {
-      toAdd.push(student);
-    }
-  }
-
-  for (const { student, codes } of legacyCandidates) {
-    const owner = codes.map((code) => ownerByCode.get(code)).find(Boolean);
-    if (owner && String(owner._id) !== targetId) {
-      conflicts.push({
-        studentId: String(student._id),
-        name: studentDisplayName(student as StudentBatchLike),
-        stCode: studentCode(student as StudentBatchLike),
-        currentBatchId: String(owner._id),
-        currentBatchCode: String(owner.code || owner.batchCode || ""),
-        currentBatchName: String(owner.name || ""),
-      });
-    } else {
-      // Stale code with no live batch (or already the target): safe to assign.
-      toAdd.push(student);
-    }
-  }
-
-  if (conflicts.length) {
-    const codes = [...new Set(conflicts.map((conflict) => conflict.currentBatchCode).filter(Boolean))].slice(0, 4);
-    const hint = codes.length ? ` (${codes.join(", ")})` : "";
-    return {
-      ok: false,
-      code: "ALREADY_ASSIGNED",
-      message: `Student(s) already assigned to another batch${hint}. Remove them from their current batch or use Shift Batch to move them.`,
-      details: { conflicts },
-    };
+    if (isStudentInBatch(student as StudentBatchLike, input.batch)) alreadyInTarget.push(student);
+    else toAdd.push(student);
   }
 
   const capacity = Number(input.batch.capacity || 0);
@@ -396,44 +312,74 @@ export async function addStudentsToBatch(input: {
     };
   }
 
+  // Resolve legacy code-only links to real batch ids before appending, so no
+  // historical membership is lost when adding a new batch.
+  const legacyCodes = [...new Set([
+    ...students.flatMap((s) => batchMembershipOf(s as StudentBatchLike).codes),
+    targetCode,
+  ].filter(Boolean))];
+  const legacyOwners = legacyCodes.length
+    ? await Batch.find({ $or: [{ code: { $in: legacyCodes } }, { batchCode: { $in: legacyCodes } }] })
+        .select("_id code batchCode name")
+        .lean()
+    : [];
+  const idByCode = new Map<string, string>();
+  for (const owner of legacyOwners as Array<Record<string, unknown>>) {
+    for (const code of batchCodesOf(owner as BatchLike)) idByCode.set(code, String(owner._id));
+  }
+  if (targetObjectId && targetCode) idByCode.set(targetCode, String(targetObjectId));
+
+  const allIds = [
+    ...new Set([
+      ...students.flatMap((s) => batchMembershipOf(s as StudentBatchLike).ids),
+      ...legacyCodes.map((code) => idByCode.get(code)).filter((id): id is string => Boolean(id)),
+      ...(targetObjectId ? [String(targetObjectId)] : []),
+    ]),
+  ];
+  const { resolveBatchMap, buildMembershipSet } = await import("@/lib/batches/membership");
+  const batchMap = await resolveBatchMap(allIds);
   const actor = actorObjectId(input.actorId);
   const now = new Date();
-  const membershipValues = {
-    batch: targetName,
-    batchCode: targetCode,
-    ...(targetObjectId ? { batchId: targetObjectId, batchIds: [targetObjectId] } : { batchIds: [] }),
-    batchCodes: targetCode ? [targetCode] : [],
-    ...(actor ? { updatedBy: actor } : {}),
-    updatedAt: now,
-  };
 
-  // Add the new students AND normalise anyone who was already in this batch but
-  // still carried legacy extra links. This is a membership-only update.
-  const normaliseIds = alreadyInTarget
-    .filter((student) => {
-      const membership = batchMembershipOf(student as StudentBatchLike);
-      return membership.ids.length > 1
-        || membership.ids.some((id) => id !== targetId)
-        || membership.codes.some((code) => code !== targetCode);
-    })
-    .map((student) => String(student._id));
-
-  const operations = [...toAdd, ...alreadyInTarget.filter((student) => normaliseIds.includes(String(student._id)))].map((student) => ({
-    updateOne: {
-      filter: { _id: student._id },
-      update: { $set: membershipValues },
-    },
-  }));
+  const operations = [...toAdd, ...alreadyInTarget].map((student) => {
+    const membership = batchMembershipOf(student as StudentBatchLike);
+    const ids = [...membership.ids];
+    for (const code of membership.codes) {
+      const mapped = idByCode.get(code);
+      if (mapped && !ids.includes(mapped)) ids.push(mapped);
+    }
+    if (targetObjectId && !ids.includes(String(targetObjectId))) ids.push(String(targetObjectId));
+    // Keep existing primary first; append new batches without disturbing it.
+    const primaryId = membership.ids[0] || (targetObjectId ? String(targetObjectId) : "");
+    const ordered = primaryId && ids.includes(primaryId)
+      ? [primaryId, ...ids.filter((id) => id !== primaryId)]
+      : ids;
+    const set = buildMembershipSet({
+      ids: ordered,
+      codes: membership.codes,
+      batchMap,
+      legacyName: String(student.batch ?? "").trim(),
+      actorId: actor,
+    });
+    set.updatedAt = now;
+    return { updateOne: { filter: { _id: student._id }, update: { $set: set } } };
+  });
 
   if (operations.length) {
     await Student.collection.bulkWrite(operations, { ordered: false });
   }
 
-  // Keep active enrollment snapshots in sync without touching fee or history data.
-  const touchedIds = toAdd.map((student) => student._id);
-  if (touchedIds.length) {
+  // Only update active enrollment snapshots for students whose PRIMARY batch is
+  // this target (secondary enrollments leave fee/enrollment history untouched).
+  const primaryChanged = toAdd
+    .filter((student) => {
+      const membership = batchMembershipOf(student as StudentBatchLike);
+      return !membership.ids.length && !membership.codes.length;
+    })
+    .map((student) => student._id);
+  if (primaryChanged.length && targetObjectId) {
     await Enrollment.updateMany(
-      { studentId: { $in: touchedIds }, status: "ACTIVE" },
+      { studentId: { $in: primaryChanged }, status: "ACTIVE" },
       { $set: { batchId: targetObjectId, batchNameSnapshot: targetName } }
     ).catch(() => null);
   }
@@ -478,6 +424,11 @@ export async function removeStudentsFromSpecificBatch(input: {
 
   const actor = actorObjectId(input.actorId);
   const now = new Date();
+  const { resolveBatchMap, buildMembershipSet } = await import("@/lib/batches/membership");
+  const allRemainingIds = [...new Set(students.flatMap((student) =>
+    batchMembershipOf(student as StudentBatchLike).ids.filter((id) => id !== targetId)
+  ))];
+  const batchMap = await resolveBatchMap(allRemainingIds);
 
   const operations = students.map((student) => {
     const stored = batchMembershipOf(student as StudentBatchLike);
@@ -486,28 +437,15 @@ export async function removeStudentsFromSpecificBatch(input: {
     const legacyPointedHere = !stored.ids.length
       ? stored.codes.includes(targetCode)
       : stored.ids.includes(targetId);
-    const remainingName = legacyPointedHere ? "" : String(student.batch ?? "").trim();
-
-    return {
-      updateOne: {
-        filter: { _id: student._id },
-        update: {
-          $set: {
-            batch: remainingName,
-            batchCode: remainingCodes[0] ?? "",
-            batchId: remainingIds[0] && mongoose.isValidObjectId(remainingIds[0])
-              ? new mongoose.Types.ObjectId(remainingIds[0])
-              : null,
-            batchIds: remainingIds
-              .filter((id) => mongoose.isValidObjectId(id))
-              .map((id) => new mongoose.Types.ObjectId(id)),
-            batchCodes: remainingCodes,
-            ...(actor ? { updatedBy: actor } : {}),
-            updatedAt: now,
-          },
-        },
-      },
-    };
+    const set = buildMembershipSet({
+      ids: remainingIds,
+      codes: remainingCodes,
+      batchMap,
+      legacyName: legacyPointedHere ? "" : String(student.batch ?? "").trim(),
+      actorId: actor,
+    });
+    set.updatedAt = now;
+    return { updateOne: { filter: { _id: student._id }, update: { $set: set } } };
   });
 
   if (operations.length) {

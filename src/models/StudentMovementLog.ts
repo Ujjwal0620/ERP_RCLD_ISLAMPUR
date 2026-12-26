@@ -24,6 +24,8 @@ const schema = new Schema({
   fromSchedule: { type: Schema.Types.Mixed, default: null },
   toSchedule: { type: Schema.Types.Mixed, default: null },
   attendanceSnapshot: { type: Schema.Types.Mixed, default: null },
+  // Additive full snapshot of all active batches at the time of dropout.
+  previousBatches: { type: Schema.Types.Mixed, default: null },
 }, { timestamps: true, strict: "throw" });
 
 // Dropout register preloads the latest DROPPED_OUT row per student in bulk.

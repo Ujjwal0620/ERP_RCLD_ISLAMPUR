@@ -4180,3 +4180,88 @@ input {
   0% { background-position: 100% 0; }
   100% { background-position: 0 0; }
 }
+
+/* Daily Student & Batch Attendance Report (exact spreadsheet-style card) */
+.dsr-panel { display: grid; gap: 14px; }
+.dsr-toolbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 12px 14px; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px;
+}
+.dsr-toolbar .dsr-date { display: flex; align-items: center; gap: 6px; }
+.dsr-toolbar input[type="date"], .dsr-toolbar select {
+  border: 1px solid #cbd5e1; border-radius: 8px; padding: 6px 9px; font: 600 12px Manrope, sans-serif; color: #182338; background: #fff;
+}
+.dsr-btn {
+  border: 1px solid #cbd5e1; background: #fff; color: #1e293b; border-radius: 8px;
+  padding: 6px 11px; font: 700 11px Manrope, sans-serif; cursor: pointer; white-space: nowrap;
+}
+.dsr-btn:hover { background: #f1f5f9; }
+.dsr-btn.primary { background: #17345c; border-color: #17345c; color: #fff; }
+.dsr-btn.primary:hover { background: #102646; }
+.dsr-btn.active { background: #17345c; border-color: #17345c; color: #fff; }
+.dsr-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.dsr-kpi {
+  background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px 14px; display: grid; gap: 3px;
+}
+.dsr-kpi span { font: 700 10px Manrope, sans-serif; color: #64748b; letter-spacing: .04em; text-transform: uppercase; }
+.dsr-kpi strong { font: 800 21px Manrope, sans-serif; color: #0f2745; font-variant-numeric: tabular-nums; }
+.dsr-kpi small { font-size: 10px; color: #64748b; }
+.dsr-tip { display: inline-flex; align-items: center; gap: 4px; cursor: help; }
+.dsr-tip-mark {
+  display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 50%;
+  border: 1px solid #94a3b8; color: #64748b; font: 700 9px Manrope, sans-serif;
+}
+.dsr-card {
+  background: #fff; border: 1px solid #dbe3ec; border-radius: 12px; padding: 16px; display: grid; gap: 12px;
+}
+.dsr-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.dsr-card-title { font: 800 15px Manrope, sans-serif; color: #0f2745; margin: 0; }
+.dsr-sheet-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
+.dsr-sheet-wrap { max-width: 540px; width: 100%; }
+.dsr-sheet-title {
+  text-align: center; font: 800 13px Manrope, sans-serif; color: #0f2745;
+  padding: 9px 12px; background: #eef3f9; border: 1.5px solid #334e73; border-bottom: 0; letter-spacing: .02em;
+}
+.dsr-sheet-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.dsr-sheet-table th, .dsr-sheet-table td {
+  border: 1.5px solid #334e73; padding: 8px 12px; font: 600 12px Manrope, sans-serif; color: #182338;
+}
+.dsr-sheet-table th { width: 58%; text-align: left; background: #f8fafc; }
+.dsr-sheet-table td { text-align: right; font-variant-numeric: tabular-nums; font-weight: 800; }
+.dsr-sheet-footer {
+  text-align: center; font: 800 12px Manrope, sans-serif; color: #0f2745; letter-spacing: .05em;
+  padding: 8px 12px; background: #eef3f9; border: 1.5px solid #334e73; border-top: 0;
+}
+.dsr-tabs { display: flex; gap: 6px; border-bottom: 1px solid #e2e8f0; padding-bottom: 8px; }
+.dsr-chip {
+  border: 1px solid #cbd5e1; background: #fff; color: #334155; border-radius: 999px;
+  padding: 5px 11px; font: 700 11px Manrope, sans-serif; cursor: pointer;
+}
+.dsr-chip.active { background: #17345c; border-color: #17345c; color: #fff; }
+.dsr-table-wrap { overflow-x: auto; border: 1px solid #e2e8f0; border-radius: 10px; }
+.dsr-table { width: 100%; border-collapse: collapse; min-width: 760px; font: 600 12px Manrope, sans-serif; }
+.dsr-table th, .dsr-table td { padding: 8px 10px; border-bottom: 1px solid #edf1f7; text-align: right; white-space: nowrap; }
+.dsr-table th:first-child, .dsr-table td:first-child { text-align: left; }
+.dsr-table thead th { background: #f4f7fb; color: #475569; font-size: 10px; text-transform: uppercase; letter-spacing: .04em; cursor: pointer; user-select: none; }
+.dsr-table tbody tr:hover { background: #f8fbff; }
+.dsr-table tr.dsr-clickable { cursor: pointer; }
+.dsr-table tr.dsr-subtotal { background: #eef3f9; font-weight: 800; }
+.dsr-table tr.dsr-grand { background: #17345c; color: #fff; font-weight: 800; }
+.dsr-table tr.dsr-grand td { border-bottom: 0; }
+.dsr-split { background: #f8fafc; }
+.dsr-split td { padding: 6px 10px 6px 26px; font-size: 11px; color: #334155; }
+.dsr-slideover-backdrop {
+  position: fixed; inset: 0; background: rgba(15, 23, 42, .42); z-index: 90; display: flex; justify-content: flex-end;
+}
+.dsr-slideover {
+  width: min(760px, 96vw); height: 100%; overflow-y: auto; background: #fff;
+  box-shadow: -12px 0 32px rgba(15, 23, 42, .2); padding: 18px; display: grid; gap: 14px; align-content: start;
+}
+@media (max-width: 900px) {
+  .dsr-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media print {
+  .dsr-no-print { display: none !important; }
+  .dsr-panel { gap: 8px; }
+  .dsr-card { break-inside: avoid; }
+}

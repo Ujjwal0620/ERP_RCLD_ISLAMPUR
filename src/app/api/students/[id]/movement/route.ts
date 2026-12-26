@@ -58,6 +58,7 @@ function serialiseLog(item: Record<string, unknown>) {
     fromSchedule: item.fromSchedule ?? null,
     toSchedule: item.toSchedule ?? null,
     attendanceSnapshot: snapshotOf(item.attendanceSnapshot),
+    previousBatches: Array.isArray(item.previousBatches) ? item.previousBatches : null,
   };
 }
 
@@ -116,6 +117,7 @@ export async function POST(request: Request, { params }: Params) {
     if (parsed.data.action === "TRANSFERRED") {
       const result = await shiftStudent({
         student: s,
+        fromBatchId: parsed.data.fromBatchId || undefined,
         targetBatchId: parsed.data.toBatchId,
         remark,
         actor,

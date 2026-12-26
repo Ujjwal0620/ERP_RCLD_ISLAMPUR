@@ -11,6 +11,14 @@ import {
   batchOptionSeries,
   batchOptionTimingSummary,
 } from "@/lib/academics/batch-option";
+import { countBatchStudents, batchMembershipOf, type StudentBatchLike } from "@/lib/academics/student-batches";
+import {
+  buildMembershipSet,
+  classifyBatchCategory,
+  resolveBatchMap,
+  studentBatchCodeStrings,
+  studentBatchIdStrings,
+} from "@/lib/batches/membership";
 
 /**
  * Batch movement helpers.
@@ -168,11 +176,40 @@ export async function attendanceFootprints(
   return out;
 }
 
-/** Strict capacity check: only the exact single-batch ObjectId link counts. */
+/** Multi-batch safe seat count: a student occupies at most one seat per batch. */
 export async function batchSeatCount(batch: AnyObj): Promise<number> {
-  const batchId = String(batch._id ?? "");
-  if (!mongoose.isValidObjectId(batchId)) return 0;
-  return Student.countDocuments({ batchId: new mongoose.Types.ObjectId(batchId) });
+  return countBatchStudents(batch as Parameters<typeof countBatchStudents>[0]);
+}
+
+/** Capture all active memberships before a dropout so Rejoin can restore them. */
+async function capturePreviousBatches(student: AnyObj): Promise<Array<Record<string, unknown>>> {
+  const ids = studentBatchIdStrings(student);
+  if (!ids.length) return [];
+  const [map, batches] = await Promise.all([
+    resolveBatchMap(ids),
+    Batch.find({ _id: { $in: ids.map((id) => new mongoose.Types.ObjectId(id)) } })
+      .select("_id code batchCode name schedule series courseCode courseName facultyName")
+      .lean() as Promise<AnyObj[]>,
+  ]);
+  const byId = new Map<string, AnyObj>();
+  for (const batch of batches) byId.set(String(batch._id), batch);
+  return ids.map((id) => {
+    const raw = byId.get(id);
+    const meta = map.get(id);
+    const snapshot = raw ? batchSnapshot(raw) : null;
+    return {
+      batchId: id,
+      batchCode: String(meta?.code || snapshot?.batchCode || "").trim().toUpperCase(),
+      name: String(meta?.name || snapshot?.name || "").trim(),
+      series: meta?.series || snapshot?.series || [],
+      category: meta?.category || "DIPLOMA",
+      courseCode: meta?.courseCode || "",
+      courseName: meta?.courseName || "",
+      facultyName: meta?.facultyName || "",
+      timingSummary: snapshot?.timingSummary || "",
+      schedules: snapshot?.schedules || [],
+    };
+  }).filter((entry) => entry.batchCode || entry.name || entry.batchId);
 }
 
 async function assertReceivable(batch: AnyObj | null): Promise<AnyObj> {
@@ -207,6 +244,7 @@ async function appendHistory(input: {
   actor: MovementActor;
   effectiveDate: Date;
   attendanceSnapshot: { from?: AttendanceFootprint; to?: AttendanceFootprint } | null;
+  previousBatches?: unknown;
 }) {
   const { fromBatch, toBatch } = input;
   await StudentMovementLog.create({
@@ -230,33 +268,78 @@ async function appendHistory(input: {
     fromSchedule: fromBatch?.schedules || null,
     toSchedule: toBatch?.schedules || null,
     attendanceSnapshot: input.attendanceSnapshot,
+    previousBatches: input.previousBatches ?? null,
   });
 }
 
-async function setStudentBatch(studentId: unknown, batch: AnyObj, actor: MovementActor) {
+/**
+ * Replace exactly one batch (`fromBatchId`, or the primary if omitted) with
+ * `batch`, preserving every other active batch of this student.
+ */
+async function setStudentBatch(
+  studentId: unknown,
+  batch: AnyObj,
+  actor: MovementActor,
+  options?: { fromBatchId?: string; replaceAll?: boolean; restoreIds?: string[] },
+) {
   const batchName = String(batch.name || batch.code || "").trim();
-  const batchCode = String(batch.code || batch.batchCode || "").trim().toUpperCase();
-  await Student.updateOne({ _id: studentId }, {
-    $set: {
-      batch: batchName,
-      batchCode,
-      batchId: batch._id,
-      batchIds: [batch._id],
-      batchCodes: batchCode ? [batchCode] : [],
-      status: "ACTIVE",
-      archived: false,
-      updatedBy: mongoose.isValidObjectId(actor.id) ? actor.id : undefined,
-    },
+  const targetId = String(batch._id ?? "");
+  const existing = await Student.findById(studentId)
+    .select("batch batchCode batchId batchIds batchCodes previousBatches")
+    .lean() as AnyObj | null;
+  const stored = batchMembershipOf((existing || {}) as StudentBatchLike);
+  let ids = [...stored.ids];
+  const codes = [...stored.codes];
+  if (options?.replaceAll) {
+    ids = targetId ? [targetId, ...(options.restoreIds || [])] : [...(options.restoreIds || [])];
+  } else if (options?.restoreIds?.length) {
+    ids = [...new Set([targetId, ...ids, ...options.restoreIds])];
+  } else if (options?.fromBatchId && ids.includes(options.fromBatchId)) {
+    ids = ids.map((id) => (id === options.fromBatchId ? targetId : id));
+  } else if (ids.length) {
+    ids = ids.slice(1);
+    ids.unshift(targetId);
+  } else {
+    ids = [targetId];
+  }
+  ids = [...new Set(ids.filter((id) => mongoose.isValidObjectId(id)))];
+
+  const map = await resolveBatchMap(ids);
+  if (targetId) {
+    map.set(targetId, {
+      _id: targetId,
+      code: String(batch.code || batch.batchCode || "").trim().toUpperCase(),
+      name: batchName,
+      series: [],
+      category: classifyBatchCategory(batch),
+      courseCode: String(batch.courseCode || ""),
+      courseName: String(batch.courseName || ""),
+      facultyName: String(batch.facultyName || ""),
+    });
+  }
+  const set = buildMembershipSet({
+    ids,
+    codes,
+    batchMap: map,
+    legacyName: batchName,
+    status: "ACTIVE",
+    archived: false,
+    actorId: mongoose.isValidObjectId(actor.id) ? actor.id : null,
   });
-  await Enrollment.updateMany(
-    { studentId, status: "ACTIVE" },
-    { $set: { batchId: batch._id, batchNameSnapshot: batchName } },
-  ).catch(() => null);
+  await Student.updateOne({ _id: studentId }, { $set: set });
+  const primaryId = String(set.batchId ?? "");
+  if (primaryId === targetId) {
+    await Enrollment.updateMany(
+      { studentId, status: "ACTIVE" },
+      { $set: { batchId: batch._id, batchNameSnapshot: batchName } },
+    ).catch(() => null);
+  }
 }
 
 export async function shiftStudent(input: {
   student: AnyObj;
   targetBatchId: string;
+  fromBatchId?: string;
   remark: string;
   actor: MovementActor;
   effectiveDate?: Date;
@@ -266,13 +349,19 @@ export async function shiftStudent(input: {
     throw new MovementError("Select a valid destination batch.", 400, "BATCH_REQUIRED");
   }
   const targetBatch = await assertReceivable(await Batch.findById(targetId).lean() as AnyObj | null);
-  const currentBatch = await resolveCurrentBatch(input.student);
+  const requestedFrom = String(input.fromBatchId || "").trim();
+  const currentBatch = requestedFrom && mongoose.isValidObjectId(requestedFrom)
+    ? await Batch.findById(requestedFrom).lean() as AnyObj | null
+    : await resolveCurrentBatch(input.student);
   if (currentBatch && String(currentBatch._id) === targetId) {
     throw new MovementError("Source and destination batches must be different.", 400, "SAME_BATCH");
   }
 
+  // Only a genuinely new seat needs capacity. If this student is already in
+  // targetBatch's membership arrays, shifting replaces another membership.
+  const alreadyInTarget = studentBatchIdStrings(input.student).includes(targetId);
   const capacity = Number(targetBatch.capacity || 0);
-  const seatsTaken = await batchSeatCount(targetBatch);
+  const seatsTaken = await batchSeatCount(targetBatch) - (alreadyInTarget ? 1 : 0);
   if (capacity > 0 && seatsTaken + 1 > capacity) {
     throw new MovementError(
       `Not enough seats in ${String(targetBatch.code || targetBatch.name || "the target batch")}. Remaining: ${Math.max(0, capacity - seatsTaken)}.`,
@@ -287,7 +376,9 @@ export async function shiftStudent(input: {
   const fromFootprint = currentBatch ? (await attendanceFootprints(currentBatch, studentIds)).get(studentIds[0]) : undefined;
   const toFootprint = (await attendanceFootprints(targetBatch, studentIds)).get(studentIds[0]);
 
-  await setStudentBatch(input.student._id, targetBatch, input.actor);
+  await setStudentBatch(input.student._id, targetBatch, input.actor, {
+    fromBatchId: currentBatch ? String(currentBatch._id) : undefined,
+  });
   await appendHistory({
     studentId: input.student._id,
     action: "TRANSFERRED",
@@ -324,9 +415,11 @@ export async function dropStudentOut(input: {
   const fromSnapshot = currentBatch ? batchSnapshot(currentBatch) : null;
   const studentId = String(input.student._id);
   const footprint = currentBatch ? (await attendanceFootprints(currentBatch, [studentId])).get(studentId) : undefined;
+  const previousBatches = await capturePreviousBatches(input.student);
 
-  // Membership only: the student leaves the batch and frees the seat. Fees,
-  // payments, attendance, enrollments and history stay untouched.
+  // Detach every active batch, but keep a full additive snapshot so Rejoin
+  // restores multi-batch enrollment cleanly. Fees, payments, attendance,
+  // enrollments and history stay untouched.
   await Student.updateOne({ _id: input.student._id }, {
     $set: {
       status: "DROPPED_OUT",
@@ -336,6 +429,7 @@ export async function dropStudentOut(input: {
       batchId: null,
       batchIds: [],
       batchCodes: [],
+      previousBatches,
       updatedBy: mongoose.isValidObjectId(input.actor.id) ? input.actor.id : undefined,
     },
   });
@@ -349,6 +443,7 @@ export async function dropStudentOut(input: {
     actor: input.actor,
     effectiveDate: input.effectiveDate ?? new Date(),
     attendanceSnapshot: footprint ? { from: footprint } : null,
+    previousBatches,
   });
 
   await writeAudit(input.actor, "DROPOUT", input.student, `Marked student as dropped out from ${fromSnapshot?.batchCode || "unassigned"}.`, {
@@ -372,20 +467,33 @@ export async function rejoinStudent(input: {
   }
 
   const requested = String(input.targetBatchId || "").trim();
-  let targetBatch: AnyObj | null = null;
-  if (requested) {
-    if (!mongoose.isValidObjectId(requested)) throw new MovementError("Select a valid batch.", 400, "BATCH_REQUIRED");
-    targetBatch = await Batch.findById(requested).lean() as AnyObj | null;
-  } else {
-    // Fallback: restore to the batch the student was dropped from, if it is
-    // still open and has a free seat.
+  const storedSnapshot = Array.isArray(input.student.previousBatches)
+    ? (input.student.previousBatches as Array<Record<string, unknown>>)
+    : [];
+  let previousIds = storedSnapshot
+    .map((entry) => String(entry?.batchId ?? "").trim())
+    .filter((id) => mongoose.isValidObjectId(id));
+  if (!previousIds.length) {
     const lastDrop = await StudentMovementLog.findOne({
       studentId: input.student._id,
       action: "DROPPED_OUT",
     }).sort({ createdAt: -1 }).lean() as AnyObj | null;
-    const previousId = String(lastDrop?.fromBatchId ?? "");
-    if (mongoose.isValidObjectId(previousId)) {
-      targetBatch = await Batch.findById(previousId).lean() as AnyObj | null;
+    const dropSnapshots = Array.isArray(lastDrop?.previousBatches)
+      ? (lastDrop?.previousBatches as Array<Record<string, unknown>>)
+      : [];
+    const previousId = String(dropSnapshots[0]?.batchId || lastDrop?.fromBatchId || "");
+    if (mongoose.isValidObjectId(previousId)) previousIds = [previousId];
+  }
+
+  let targetBatch: AnyObj | null = null;
+  if (requested) {
+    if (!mongoose.isValidObjectId(requested)) throw new MovementError("Select a valid batch.", 400, "BATCH_REQUIRED");
+    targetBatch = await Batch.findById(requested).lean() as AnyObj | null;
+    previousIds = [requested, ...previousIds.filter((id) => id !== requested)];
+  } else {
+    const first = previousIds[0];
+    if (first && mongoose.isValidObjectId(first)) {
+      targetBatch = await Batch.findById(first).lean() as AnyObj | null;
     }
   }
 
@@ -400,11 +508,37 @@ export async function rejoinStudent(input: {
     );
   }
 
+  // Restore every snapshot batch that is still open and has a free seat;
+  // batches that closed or filled up in the meantime are skipped safely.
+  const candidateIds = [...new Set(previousIds)].filter((id) => mongoose.isValidObjectId(id));
+  const candidates = candidateIds.length
+    ? await Batch.find({ _id: { $in: candidateIds.map((id) => new mongoose.Types.ObjectId(id)) } }).lean() as AnyObj[]
+    : [];
+  const byId = new Map<string, AnyObj>();
+  for (const candidate of candidates) byId.set(String(candidate._id), candidate);
+  const counts = new Map<string, number>();
+  const restorableIds: string[] = [String(batch._id)];
+  for (const id of candidateIds) {
+    if (id === String(batch._id)) continue;
+    const candidate = byId.get(id);
+    if (!candidate || !isReceivableBatch(candidate)) continue;
+    const cap = Number(candidate.capacity || 0);
+    const taken = counts.get(id) ?? await batchSeatCount(candidate);
+    counts.set(id, taken);
+    if (cap > 0 && taken >= cap) continue;
+    restorableIds.push(id);
+    counts.set(id, taken + 1);
+  }
+
   const toSnapshot = batchSnapshot(batch);
   const studentId = String(input.student._id);
   const toFootprint = (await attendanceFootprints(batch, [studentId])).get(studentId);
 
-  await setStudentBatch(input.student._id, batch, input.actor);
+  await setStudentBatch(input.student._id, batch, input.actor, {
+    replaceAll: true,
+    restoreIds: restorableIds.slice(1),
+  });
+  await Student.updateOne({ _id: input.student._id }, { $unset: { previousBatches: "" } });
   await appendHistory({
     studentId: input.student._id,
     action: "REJOINED",

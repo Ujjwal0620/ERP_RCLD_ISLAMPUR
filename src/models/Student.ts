@@ -109,6 +109,9 @@ const schema = new Schema({
   batchId: { type: Schema.Types.ObjectId, ref: "Batch", default: null, index: true },
   batchIds: { type: [{ type: Schema.Types.ObjectId, ref: "Batch" }], default: [] },
   batchCodes: { type: [String], default: [] },
+  // Additive snapshot of every active batch before a dropout. Never overwrites
+  // historical links; used by Drop-Back (Rejoin) to restore multi-batch membership.
+  previousBatches: { type: Schema.Types.Mixed, default: null },
   fee: { type: Number, default: 0 },
   totalFee: { type: Number, default: 0 },
   totalPaid: { type: Number, default: 0 },

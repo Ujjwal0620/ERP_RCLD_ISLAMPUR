@@ -2,20 +2,16 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { connectToDatabase } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
+import { canEmployeeAccessBatch } from "@/lib/employee/day-batches";
+import { batchMembershipFilter, type BatchLike } from "@/lib/academics/student-batches";
 import Batch from "@/models/Batch";
 import Student from "@/models/Student";
 import StudentAttendance from "@/models/StudentAttendance";
 
 export const runtime = "nodejs";
 
-function canAccessBatch(user: { role?: string; employeeId?: string; id?: string }, batch: Record<string, unknown>) {
-  if (user.role === "SUPER_ADMIN" || user.role === "OFFICE_ADMIN") return true;
-  const empId = String(user.employeeId || "");
-  if (!empId) return false;
-  return String(batch.facultyId || "") === empId
-    || (Array.isArray(batch.facultyIds) && batch.facultyIds.map(String).includes(empId))
-    || String(batch.createdByEmployeeId || "") === empId
-    || String(batch.createdByUserId || "") === String(user.id || "");
+function canAccessBatch(user: { role?: string; employeeId?: string; id?: string; permissions?: string[] }, batch: Record<string, unknown>) {
+  return canEmployeeAccessBatch(user, batch);
 }
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -27,11 +23,11 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return NextResponse.json({ error: "date=YYYY-MM-DD is required." }, { status: 400 });
     await connectToDatabase();
 
-    const batch = await Batch.findById(id).select("_id code name facultyId facultyIds createdByEmployeeId createdByUserId").lean() as Record<string, unknown> | null;
+    const batch = await Batch.findById(id).select("_id code name facultyId facultyIds facultyName createdByEmployeeId createdByUserId schedule").lean() as Record<string, unknown> | null;
     if (!batch) return NextResponse.json({ error: "Batch not found." }, { status: 404 });
     if (!canAccessBatch(user, batch)) return NextResponse.json({ error: "Forbidden." }, { status: 403 });
 
-    const students = await Student.find({ $or: [{ batchId: (batch as Record<string, unknown>)._id }, { batchIds: (batch as Record<string, unknown>)._id }, { batchCode: String(batch.code || "").trim() }] })
+    const students = await Student.find(batchMembershipFilter(batch as unknown as BatchLike))
       .select("_id stCode fullName studentName primaryPhone mobileNumber studentMobile")
       .sort({ fullName: 1, studentName: 1 }).limit(1000).lean();
 
@@ -76,11 +72,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (!body.success) return NextResponse.json({ error: "Invalid attendance payload." }, { status: 400 });
     await connectToDatabase();
 
-    const batch = await Batch.findById(id).select("_id code name facultyId facultyIds createdByEmployeeId createdByUserId").lean() as Record<string, unknown> | null;
+    const batch = await Batch.findById(id).select("_id code name facultyId facultyIds facultyName createdByEmployeeId createdByUserId schedule").lean() as Record<string, unknown> | null;
     if (!batch) return NextResponse.json({ error: "Batch not found." }, { status: 404 });
     if (!canAccessBatch(user, batch)) return NextResponse.json({ error: "Forbidden." }, { status: 403 });
 
-    const allowedStudents = await Student.find({ $or: [{ batchId: (batch as Record<string, unknown>)._id }, { batchIds: (batch as Record<string, unknown>)._id }, { batchCode: String((batch as Record<string, unknown>).code || "").trim() }] }).select("_id stCode fullName studentName").lean();
+    const allowedStudents = await Student.find(batchMembershipFilter(batch as unknown as BatchLike)).select("_id stCode fullName studentName").lean();
     const allowed = new Map((allowedStudents as Array<Record<string, unknown>>).map((s) => [String(s._id), s]));
 
     const records = body.data.records

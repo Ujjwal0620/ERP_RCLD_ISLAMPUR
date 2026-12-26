@@ -33,6 +33,7 @@ export type StudentDirectoryRow = {
   cleanName: string;
   course: string;
   batchCode: string;
+  batchCodes?: string[];
   formNo: string;
   admissionDate: Date | string | null;
   primaryPhone: string;
@@ -145,20 +146,9 @@ export default function StudentsDirectoryTable({
 
   const selectedRows = useMemo(() => current.filter((r) => selected.has(r.id)), [current, selected]);
   const selectedCourses = useMemo(() => [...new Set(selectedRows.map((r) => String(r.course || "").trim().toUpperCase()).filter(Boolean))], [selectedRows]);
-  // Single-batch rule: only students without a live batch can be assigned here.
-  // A student already in a batch must be moved with Shift Batch instead.
-  const liveBatchCodes = useMemo(
-    () => new Set(batches.map((b) => String(b.batchCode || "").trim().toUpperCase()).filter(Boolean)),
-    [batches],
-  );
-  const assignedSelected = useMemo(
-    () => selectedRows.filter((r) => {
-      const code = String(r.batchCode || "").trim().toUpperCase();
-      return Boolean(code) && (liveBatchCodes.size > 0 ? liveBatchCodes.has(code) : true);
-    }),
-    [selectedRows, liveBatchCodes],
-  );
-  const canAssign = selected.size > 0 && assignedSelected.length === 0;
+  // Multi-batch rule: selected students keep their other batches. Sending them
+  // to a batch ADDS it, and students already in the exact target batch are skipped.
+  const canAssign = selected.size > 0;
   const compatibleBatches = useMemo(() => {
     const course = selectedCourses[0] || "";
     // Show all active/planned batches (including full ones) so the user can see
@@ -176,10 +166,11 @@ export default function StudentsDirectoryTable({
     () => compatibleBatches.find((b) => b.id === selectedBatchId) || null,
     [compatibleBatches, selectedBatchId],
   );
-  const assignedBatchCodes = useMemo(
-    () => [...new Set(assignedSelected.map((r) => String(r.batchCode || "").trim().toUpperCase()).filter(Boolean))],
-    [assignedSelected],
-  );
+  const batchCodesOfRow = (row: StudentDirectoryRow): string[] => {
+    const list = Array.isArray(row.batchCodes) ? row.batchCodes.filter(Boolean) : [];
+    if (list.length) return list;
+    return row.batchCode ? [row.batchCode] : [];
+  };
 
   async function assignSelected() {
     if (!selectedBatchId || selected.size === 0) return;
@@ -260,7 +251,7 @@ export default function StudentsDirectoryTable({
             <div>
               <h3 style={{ margin: 0 }}>Assign selected students to batch</h3>
               <p style={{ margin: "4px 0 0" }}>
-                Students from any course can be assigned to any batch. A student can only belong to one batch — use Shift Batch to move someone already assigned. If a batch is missing, click Refresh batches.
+                Students from any course can be added to any batch. Adding a batch keeps every other batch the student already has; students already in the target batch are skipped. If a batch is missing, click Refresh batches.
               </p>
             </div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
@@ -281,13 +272,21 @@ export default function StudentsDirectoryTable({
               </button>
             </div>
           </div>
-          {assignedSelected.length > 0 && (
-            <p className="form-error" style={{ margin: "8px 0 0" }}>
-              {assignedSelected.length === 1
-                ? `1 selected student is already in batch${assignedBatchCodes.length ? ` ${assignedBatchCodes.join(", ")}` : ""}.`
-                : `${assignedSelected.length} selected students are already in other batches${assignedBatchCodes.length ? ` (${assignedBatchCodes.join(", ")})` : ""}.`}
-              {" "}Use Shift Batch to move them.
-            </p>
+          {selectedRows.length > 0 && (
+            <div style={{ margin: "10px 0 0", display: "grid", gap: 4 }}>
+              <span className="batch-detail-label">Selected students — current batches</span>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                {selectedRows.slice(0, 30).map((row) => {
+                  const codes = batchCodesOfRow(row);
+                  return (
+                    <span key={row.id} className="code-badge" title={codes.length ? codes.join(", ") : "No batch yet"}>
+                      {row.cleanName.split(" ")[0] || row.stCode || "Student"}: {codes.length === 0 ? "0" : codes.length === 1 ? codes[0] : `${codes.length} Batches · ${codes.join(", ")}`}
+                    </span>
+                  );
+                })}
+                {selectedRows.length > 30 && <span className="muted-text">+{selectedRows.length - 30} more</span>}
+              </div>
+            </div>
           )}
           {selectedBatch && (
             <div className="batch-detail-strip">
@@ -390,11 +389,17 @@ export default function StudentsDirectoryTable({
                   </span>
                 </td>
                 <td>
-                  {student.batchCode ? (
-                    <span className="code-badge">{student.batchCode}</span>
-                  ) : (
-                    <span className="muted-text">Unassigned</span>
-                  )}
+                  {(() => {
+                    const codes = batchCodesOfRow(student);
+                    if (!codes.length) return <span className="muted-text">Unassigned</span>;
+                    if (codes.length === 1) return <span className="code-badge">{codes[0]}</span>;
+                    return (
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 4, alignItems: "center" }} title={codes.join(", ")}>
+                        <span className="status-pill warn">{codes.length} Batches</span>
+                        <span className="code-badge">{codes.join(", ")}</span>
+                      </div>
+                    );
+                  })()}
                 </td>
                 <td className="tabular-nums">
                   {formatDate(student.admissionDate as Date | null)}

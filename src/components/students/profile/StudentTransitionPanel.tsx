@@ -39,12 +39,14 @@ export default function StudentTransitionPanel({
   status,
   currentBatchId,
   currentBatchCode,
+  currentBatchCodes,
 }: {
   studentId: string;
   studentName: string;
   status: string;
   currentBatchId: string;
   currentBatchCode: string;
+  currentBatchCodes?: string[];
 }) {
   const router = useRouter();
   const [batches, setBatches] = useState<BatchOption[]>([]);
@@ -123,8 +125,14 @@ export default function StudentTransitionPanel({
       </div>
     </div>
 
-    <div className="profile-status-row" style={{ marginBottom: 10 }}>
-      <span className={`status-pill ${dropped ? "bad" : "ok"}`}>{dropped ? "Dropped Out" : currentBatchCode ? `Batch ${currentBatchCode}` : "Unassigned"}</span>
+    <div className="profile-status-row" style={{ marginBottom: 10, flexWrap: "wrap" }}>
+      <span className={`status-pill ${dropped ? "bad" : "ok"}`}>
+        {dropped
+          ? "Dropped Out"
+          : (currentBatchCodes && currentBatchCodes.length ? currentBatchCodes : currentBatchCode ? [currentBatchCode] : []).length
+            ? `${(currentBatchCodes && currentBatchCodes.length ? currentBatchCodes : [currentBatchCode]).length} Batch${(currentBatchCodes && currentBatchCodes.length ? currentBatchCodes : [currentBatchCode]).length === 1 ? "" : "es"}: ${(currentBatchCodes && currentBatchCodes.length ? currentBatchCodes : [currentBatchCode]).join(", ")}`
+            : "Unassigned"}
+      </span>
       {!dropped && <button type="button" className="secondary-action" onClick={() => open("shift")}>Shift Batch</button>}
       {!dropped && <button type="button" className="secondary-action danger-action" onClick={() => open("dropout")}>Mark Dropout</button>}
       {dropped && <button type="button" className="primary-action" onClick={() => open("rejoin")}>Drop Back to Batch</button>}

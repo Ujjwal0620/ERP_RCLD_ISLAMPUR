@@ -33,7 +33,7 @@ export default async function MyBatchDetailPage({ params }: { params: Promise<{ 
         <p>{String(batch.courseName || batch.courseCode || "")} · {String(batch.status || "")} · Room: {String(batch.room || "—")}</p>
       </div>
       <div style={{ display: "flex", gap: 8 }}>
-        <Link className="ghost-btn" href={`/dashboard/batches/${String(batch._id)}/batch-sheet`} target="_blank">Printable Batch Sheet</Link>
+        <Link className="ghost-btn" href={`/dashboard/batches/${String(batch._id)}/sheet`} target="_blank">Printable Batch Sheet</Link>
         <Link className="ghost-btn" href="/employee/batches">Back</Link>
       </div>
     </div>

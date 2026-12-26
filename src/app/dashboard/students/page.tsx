@@ -278,19 +278,21 @@ export default async function StudentsPage({
     codesByStudent.set(key, list);
   });
 
-  // Resolve each student's single batch code from the authoritative batch id.
-  const batchIdByStudent = new Map<string, string>();
+  // Resolve every batch membership of each listed student (primary + added batches).
+  const batchIdsByStudent = new Map<string, string[]>();
   const batchIdsToLoad: string[] = [];
   for (const item of plainStudents) {
+    const idList: string[] = [];
     const direct = String(item.batchId ?? "").trim();
-    const fromArray = Array.isArray(item.batchIds)
-      ? (item.batchIds as unknown[]).map(String).find((id) => mongoose.isValidObjectId(id))
-      : undefined;
-    const resolved = mongoose.isValidObjectId(direct) ? direct : fromArray || "";
-    if (resolved) {
-      batchIdByStudent.set(String(item._id), resolved);
-      batchIdsToLoad.push(resolved);
+    if (mongoose.isValidObjectId(direct)) idList.push(direct);
+    if (Array.isArray(item.batchIds)) {
+      for (const rawId of item.batchIds as unknown[]) {
+        const value = String(rawId ?? "").trim();
+        if (mongoose.isValidObjectId(value) && !idList.includes(value)) idList.push(value);
+      }
     }
+    batchIdsByStudent.set(String(item._id), idList);
+    batchIdsToLoad.push(...idList);
   }
   const batchRows = batchIdsToLoad.length
     ? await Batch.find({ _id: { $in: [...new Set(batchIdsToLoad)] } })
@@ -332,8 +334,18 @@ export default async function StudentsPage({
       ),
       course: student.course || String(raw?.courseName || raw?.course || ""),
       batchCode:
-        codeByBatchId.get(batchIdByStudent.get(student.id) || "") ||
+        codeByBatchId.get(batchIdsByStudent.get(student.id)?.[0] || "") ||
         String(raw?.batchCode || "").trim().toUpperCase(),
+      batchCodes: (() => {
+        const list = (batchIdsByStudent.get(student.id) || [])
+          .map((id) => codeByBatchId.get(id) || "")
+          .filter(Boolean);
+        const stored = Array.isArray(raw?.batchCodes)
+          ? (raw.batchCodes as unknown[]).map((code) => String(code ?? "").trim().toUpperCase()).filter(Boolean)
+          : [];
+        const fallback = String(raw?.batchCode || "").trim().toUpperCase();
+        return [...new Set([...list, ...stored, ...(fallback ? [fallback] : [])])];
+      })(),
       admissionDate: (raw?.admissionDate || raw?.dateOfAdmission || null) as
         | string
         | Date

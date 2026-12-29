@@ -94,10 +94,10 @@ The exact route, page, model, component, library, script and environment-variabl
 > **Auto-generated inventory — do not edit this block by hand.**
 > Run `npm run context:update` after adding or removing routes, models, pages, components, scripts, or environment variables. `npm run context:check` fails when this block is stale.
 
-- **Source commit:** `e995eb4` (branch `main`)
-- **Generated at:** `2026-12-29T05:03:55.822Z`
+- **Source commit:** `a904e08` (branch `main`)
+- **Generated at:** `2026-12-29T07:09:48.618Z`
 - **Package:** `rcld-islampur-erp@0.2.0` · Node `>=20.9.0`
-- **Source size:** 368 files / 60,272 lines under `src/`; 18 docs; 7 scripts.
+- **Source size:** 369 files / 60,727 lines under `src/`; 18 docs; 7 scripts.
 
 ### Stack (from package.json)
 
@@ -354,7 +354,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | SynopticOfficeTarget | Mongoose default | `src/models/SynopticOfficeTarget.ts` |
 | User | Mongoose default | `src/models/User.ts` |
 
-### Server Libraries & Feature Modules (71)
+### Server Libraries & Feature Modules (72)
 
 - `src/features/batches/print/printBatchSheet.ts`
 - `src/features/reports/printSynopticReport.ts`
@@ -367,6 +367,7 @@ The exact route, page, model, component, library, script and environment-variabl
 - `src/lib/academics/batch-slots.ts`
 - `src/lib/academics/student-batches.ts`
 - `src/lib/academics/student-code.ts`
+- `src/lib/attendance/batch-student-attendance.ts`
 - `src/lib/auth-edge.ts`
 - `src/lib/auth.ts`
 - `src/lib/batches/membership.ts`

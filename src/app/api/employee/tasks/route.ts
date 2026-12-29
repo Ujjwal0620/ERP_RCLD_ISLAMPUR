@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import EmployeeTask from "@/models/EmployeeTask";
@@ -10,7 +11,7 @@ export async function GET(request: Request) {
   try {
     const user = await requireUser();
     if (user.role !== "EMPLOYEE") return NextResponse.json({ error: "Employee access required." }, { status: 403 });
-    if (!user.employeeId) return NextResponse.json({ error: "Employee account not linked." }, { status: 403 });
+    if (!user.employeeId || !mongoose.isValidObjectId(user.employeeId)) return NextResponse.json({ error: "Employee account not linked." }, { status: 403 });
     await connectToDatabase();
     const url = new URL(request.url);
     const tab = (url.searchParams.get("tab") || "today").toLowerCase();

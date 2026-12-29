@@ -1,4 +1,5 @@
 import { requireUser } from "@/lib/auth";
+import mongoose from "mongoose";
 import { redirect } from "next/navigation";
 import { todayIstDate } from "@/lib/ist-date";
 import { CalendarDays } from "lucide-react";
@@ -11,7 +12,7 @@ export const preferredRegion = "bom1";
 export default async function MyBatchesPage() {
   const user = await requireUser();
   if (user.role !== "EMPLOYEE") redirect("/dashboard");
-  if (!user.employeeId) {
+  if (!user.employeeId || !mongoose.isValidObjectId(user.employeeId)) {
     return (
       <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-amber-900 shadow-sm">
         <h1 className="text-lg font-extrabold">Employee account not linked</h1>

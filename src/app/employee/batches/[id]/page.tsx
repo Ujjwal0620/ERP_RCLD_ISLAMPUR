@@ -1,10 +1,12 @@
 import { requireUser } from "@/lib/auth";
+import mongoose from "mongoose";
 import { redirect, notFound } from "next/navigation";
 import { connectToDatabase } from "@/lib/db";
 import Batch from "@/models/Batch";
 import Link from "next/link";
 import { ArrowLeft, FileSpreadsheet, CalendarDays, Clock3, DoorOpen, Layers, UserRound } from "lucide-react";
 import EmployeeBatchAttendancePanel from "./EmployeeBatchAttendancePanel";
+import { canEmployeeAccessBatch } from "@/lib/employee/day-batches";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -25,7 +27,7 @@ function formatTime(value: unknown) {
 export default async function MyBatchDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireUser();
   if (user.role !== "EMPLOYEE") redirect("/dashboard");
-  if (!user.employeeId) {
+  if (!user.employeeId || !mongoose.isValidObjectId(user.employeeId)) {
     return <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-amber-900 shadow-sm">
       <h1 className="text-lg font-extrabold">Employee account not linked</h1>
       <p className="mt-1 text-sm">Contact Super Admin to link your employee account.</p>
@@ -33,13 +35,21 @@ export default async function MyBatchDetailPage({ params }: { params: Promise<{ 
   }
   const { id } = await params;
   await connectToDatabase();
+  if (!mongoose.isValidObjectId(id)) notFound();
   const batch = await Batch.findById(id).lean() as Record<string, unknown> | null;
   if (!batch) notFound();
 
-  const allowed = String(batch.facultyId || "") === String(user.employeeId)
-    || (Array.isArray(batch.facultyIds) && (batch.facultyIds as unknown[]).map(String).includes(String(user.employeeId)))
-    || String(batch.createdByEmployeeId || "") === String(user.employeeId)
-    || String(batch.createdByUserId || "") === String(user.id);
+  const allowed = canEmployeeAccessBatch(
+    {
+      id: String(user.id),
+      employeeId: String(user.employeeId || ""),
+      employeeCode: String(user.employeeCode || ""),
+      name: String(user.name || ""),
+      role: user.role,
+      permissions: user.permissions,
+    },
+    batch
+  );
 
   if (!allowed) {
     return <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-red-900 shadow-sm">

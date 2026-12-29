@@ -1,82 +1,57 @@
 import { NextResponse } from "next/server";
-import { z } from "zod";
 import { connectToDatabase } from "@/lib/db";
 import { requirePermission } from "@/lib/auth";
-import { batchMembershipFilter } from "@/lib/academics/student-batches";
-import Batch from "@/models/Batch";
-import Student from "@/models/Student";
-import StudentAttendance from "@/models/StudentAttendance";
+import {
+  asAttendanceError,
+  listBatchAttendanceRows,
+  loadAccessibleBatchForAttendance,
+  mongoErrorDetail,
+  safeAttendanceDate,
+  saveBatchAttendance,
+} from "@/lib/attendance/batch-student-attendance";
 
 export const runtime = "nodejs";
 type Params = { params: Promise<{ id: string }> };
 
-const recordSchema = z.object({
-  studentId: z.string().trim().min(1),
-  status: z.enum(["PRESENT", "ABSENT", "LEAVE", "LATE"]),
-  remark: z.string().trim().max(300).optional().default(""),
-});
-
-const postSchema = z.object({
-  date: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/),
-  subject: z.string().trim().max(160).optional().default(""),
-  sessionNote: z.string().trim().max(500).optional().default(""),
-  records: z.array(recordSchema).max(1000),
-});
-
-async function getBatchStudents(batchId: string) {
-  const batch = await Batch.findById(batchId).lean();
-  if (!batch) return { batch: null, students: [] as Record<string, unknown>[] };
-  // Exact single-batch membership only. Enrollment snapshots can be stale and
-  // must not put a shifted student back into this attendance sheet.
-  const students = await Student.find(batchMembershipFilter(batch))
-    .select("_id fullName studentName stCode studentNumber enrollmentNo regnNo primaryPhone mobileNumber studentMobile courseCode courseName status").sort({ fullName: 1, studentName: 1 }).lean();
-  return { batch, students: students as unknown as Record<string, unknown>[] };
-}
-
 export async function GET(request: Request, { params }: Params) {
   try {
-    await requirePermission("courses.manage");
+    const actor = await requirePermission("courses.manage");
     const { id } = await params;
     const url = new URL(request.url);
-    const date = (url.searchParams.get("date") || "").trim();
+    const requestedDate = (url.searchParams.get("date") || "").trim();
     await connectToDatabase();
-    const { batch, students } = await getBatchStudents(id);
-    if (!batch) return NextResponse.json({ error: "Batch not found." }, { status: 404 });
 
-    const attendance = date
-      ? await StudentAttendance.findOne({ batchId: batch._id, date }).lean()
-      : await StudentAttendance.findOne({ batchId: batch._id }).sort({ date: -1 }).lean();
-
-    const byStudent = new Map<string, { status: string; remark: string }>();
-    for (const r of ((attendance as Record<string, unknown> | null)?.records as Array<Record<string, unknown>> | undefined) || []) {
-      byStudent.set(String(r.studentId), { status: String(r.status || "PRESENT"), remark: String(r.remark || "") });
-    }
+    // Admin route keeps legacy behavior: if no valid date is given, show today's sheet.
+    const date = requestedDate ? safeAttendanceDate(requestedDate) : safeAttendanceDate(new Date().toISOString().slice(0, 10));
+    const { batch } = await loadAccessibleBatchForAttendance({ batchId: id, user: actor, requireMarkPermission: true });
+    const result = await listBatchAttendanceRows({ batch, date });
 
     return NextResponse.json({
-      batch: { id: String(batch._id), code: batch.code, name: batch.name },
-      date: String((attendance as Record<string, unknown> | null)?.date || date || new Date().toISOString().slice(0, 10)),
-      subject: String((attendance as Record<string, unknown> | null)?.subject || ""),
-      sessionNote: String((attendance as Record<string, unknown> | null)?.sessionNote || ""),
-      students: students.map((s) => {
-        const sid = String(s._id);
-        const prev = byStudent.get(sid);
-        return {
-          id: sid,
-          name: String(s.fullName || s.studentName || ""),
-          stCode: String(s.stCode || s.studentNumber || s.enrollmentNo || s.regnNo || ""),
-          mobile: String(s.primaryPhone || s.mobileNumber || s.studentMobile || ""),
-          course: String(s.courseCode || s.courseName || ""),
-          status: prev?.status || "",
-          remark: prev?.remark || "",
-        };
-      }),
+      ok: true,
+      batch: { id: String(batch._id || ""), code: String(batch.code || batch.batchCode || ""), name: String(batch.name || "") },
+      date,
+      subject: result.subject,
+      sessionNote: result.sessionNote,
+      rows: result.rows,
+      saved: result.saved,
+      markedByName: result.markedByName,
+      // Backward-compatible shape for older admin UI consumers.
+      students: result.rows.map((r) => ({
+        id: r.studentId,
+        studentId: r.studentId,
+        name: r.name,
+        stCode: r.stCode,
+        mobile: r.mobile,
+        status: r.status,
+        remark: r.remark,
+      })),
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "";
-    if (message === "UNAUTHENTICATED") return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-    if (message === "FORBIDDEN") return NextResponse.json({ error: "Permission denied." }, { status: 403 });
-    console.error("[batches/attendance:get]", message);
-    return NextResponse.json({ error: "Unable to load attendance." }, { status: 500 });
+    const known = asAttendanceError(error);
+    if (known) return NextResponse.json({ ok: false, error: known.message, code: known.code, detail: known.detail }, { status: known.status });
+    const detail = mongoErrorDetail(error);
+    console.error("[batches/attendance:get]", { message: error instanceof Error ? error.message : String(error), detail });
+    return NextResponse.json({ ok: false, error: "Unable to load attendance.", detail: detail || undefined }, { status: 500 });
   }
 }
 
@@ -85,44 +60,28 @@ export async function POST(request: Request, { params }: Params) {
     const actor = await requirePermission("courses.manage");
     const { id } = await params;
     const body = await request.json().catch(() => ({}));
-    const parsed = postSchema.safeParse(body);
-    if (!parsed.success) return NextResponse.json({ error: "Invalid attendance data." }, { status: 400 });
     await connectToDatabase();
-    const batch = await Batch.findById(id).select("_id code name").lean();
-    if (!batch) return NextResponse.json({ error: "Batch not found." }, { status: 404 });
 
-    // Validate students belong to batch (safety)
-    const { students } = await getBatchStudents(id);
-    const allowed = new Set(students.map((s) => String(s._id)));
-    const records = parsed.data.records.filter((r) => allowed.has(r.studentId));
-
-    const doc = await StudentAttendance.findOneAndUpdate(
-      { batchId: batch._id, date: parsed.data.date, subject: parsed.data.subject || "" },
-      {
-        $set: {
-          batchCode: String(batch.code || ""),
-          batchName: String(batch.name || ""),
-          date: parsed.data.date,
-          dateIST: parsed.data.date,
-          monthKey: parsed.data.date.slice(0, 7),
-          subject: parsed.data.subject || "",
-          sessionNote: parsed.data.sessionNote || "",
-          records,
-          updatedBy: actor.id,
-          markedByUserId: actor.id,
-          markedByName: actor.name || actor.email || "Admin",
-        },
-        $setOnInsert: { createdBy: actor.id },
+    const result = await saveBatchAttendance({
+      user: actor,
+      payload: {
+        batchId: id,
+        date: String((body as { date?: unknown })?.date || ""),
+        subject: String((body as { subject?: unknown })?.subject || ""),
+        sessionNote: String((body as { sessionNote?: unknown })?.sessionNote || ""),
+        records: Array.isArray((body as { records?: unknown })?.records) ? ((body as { records: unknown[] }).records as Array<Record<string, unknown>>) : [],
       },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
-    );
+    });
 
-    return NextResponse.json({ ok: true, id: String(doc._id), saved: records.length });
+    return NextResponse.json({ ...result, id: result.id || result.batchId });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "";
-    if (message === "UNAUTHENTICATED") return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-    if (message === "FORBIDDEN") return NextResponse.json({ error: "Permission denied." }, { status: 403 });
-    console.error("[batches/attendance:post]", message);
-    return NextResponse.json({ error: "Unable to save attendance." }, { status: 500 });
+    const known = asAttendanceError(error);
+    if (known) {
+      console.warn("[batches/attendance:post]", { code: known.code, message: known.message, detail: known.detail });
+      return NextResponse.json({ ok: false, error: known.message, code: known.code, detail: known.detail }, { status: known.status });
+    }
+    const detail = mongoErrorDetail(error);
+    console.error("[batches/attendance:post]", { message: error instanceof Error ? error.message : String(error), detail });
+    return NextResponse.json({ ok: false, error: "Unable to save attendance.", detail: detail || undefined, code: "ATTENDANCE_SAVE_FAILED" }, { status: 500 });
   }
 }

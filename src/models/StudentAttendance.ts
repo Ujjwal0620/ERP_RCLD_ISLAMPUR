@@ -12,6 +12,12 @@ const recordSchema = new Schema(
 const schema = new Schema(
   {
     batchId: { type: Schema.Types.ObjectId, ref: "Batch", required: true, index: true },
+    // Legacy-safety: an older collection had a unique index on
+    // (studentId, date, subject). Batch-sheet docs do not track a single
+    // student (membership lives in records[].studentId), so new inserts store
+    // the batch id here to keep that legacy index satisfied and prevent E11000
+    // when two batches are marked on the same date. Never used for membership.
+    studentId: { type: Schema.Types.ObjectId, ref: "Batch", default: null },
     batchCode: { type: String, default: "", trim: true, index: true },
     batchName: { type: String, default: "", trim: true },
     date: { type: String, required: true, trim: true, index: true }, // YYYY-MM-DD

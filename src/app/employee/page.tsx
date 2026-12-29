@@ -1,4 +1,5 @@
 import { requireUser } from "@/lib/auth";
+import mongoose from "mongoose";
 import Link from "next/link";
 import { connectToDatabase } from "@/lib/db";
 import Employee from "@/models/Employee";
@@ -39,7 +40,7 @@ const PRIORITY_LABEL: Record<string, string> = {
 export default async function EmployeeHomePage() {
   const user = await requireUser();
   if (user.role !== "EMPLOYEE") return null;
-  if (!user.employeeId) {
+  if (!user.employeeId || !mongoose.isValidObjectId(user.employeeId)) {
     return (
       <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-amber-900 shadow-sm">
         <h1 className="text-lg font-extrabold">Employee account not linked</h1>

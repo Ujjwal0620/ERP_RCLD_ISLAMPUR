@@ -76,14 +76,16 @@ export async function GET(request: Request) {
     if (url.searchParams.get("history") === "1") {
       const month = String(url.searchParams.get("month") || nowDate().slice(0, 7));
       if (!/^\d{4}-\d{2}$/.test(month)) return NextResponse.json({ error: "Month must use YYYY-MM format." }, { status: 400 });
-      const targetEmpId = isManager && url.searchParams.get("employeeId") ? String(url.searchParams.get("employeeId")) : ownEmployeeId;
+      const targetEmpId = isManager && url.searchParams.get("employeeId") ? String(url.searchParams.get("employeeId")).trim() : ownEmployeeId;
       if (!targetEmpId) return NextResponse.json({ error: "Employee account not linked. Contact Super Admin." }, { status: 403 });
+      if (!mongoose.isValidObjectId(targetEmpId)) return NextResponse.json({ error: "Invalid employee id." }, { status: 400 });
       const history = await EmployeeAttendance.find({ employeeId: targetEmpId, date: new RegExp(`^${month}`) }).sort({ date: -1 }).lean();
       return NextResponse.json({ month, history: (history as Rec[]).map((record) => ({ ...record, ...calculateTimes(record as Rec) })) });
     }
 
-    const target = isManager && url.searchParams.get("employeeId") ? String(url.searchParams.get("employeeId")) : ownEmployeeId;
+    const target = isManager && url.searchParams.get("employeeId") ? String(url.searchParams.get("employeeId")).trim() : ownEmployeeId;
     if (!target) return NextResponse.json({ error: "Employee account not linked. Contact Super Admin." }, { status: 403 });
+    if (!mongoose.isValidObjectId(target)) return NextResponse.json({ error: "Invalid employee id." }, { status: 400 });
     if (!isManager && ownEmployeeId !== target) return NextResponse.json({ error: "Forbidden." }, { status: 403 });
 
     const employee = await Employee.findById(target).select("_id fullName employeeId department designation").lean();
@@ -105,8 +107,9 @@ export async function POST(request: Request) {
     const isManager = canManage(user);
     const ownEmployeeId = String(user.employeeId || "") || await resolveEmployeeId(user);
     const date = isManager ? String(body.date || nowDate()) : nowDate();
-    const target = isManager && body.employeeId ? String(body.employeeId) : ownEmployeeId;
+    const target = isManager && body.employeeId ? String(body.employeeId).trim() : ownEmployeeId;
     if (!target) return NextResponse.json({ error: "Employee account not linked. Contact Super Admin." }, { status: 403 });
+    if (!mongoose.isValidObjectId(target)) return NextResponse.json({ error: "Invalid employee id." }, { status: 400 });
     if (!isManager && target !== ownEmployeeId) return NextResponse.json({ error: "Forbidden." }, { status: 403 });
     if (!isManager && !canMarkOwn(user)) return NextResponse.json({ error: "Permission denied. Missing attendance.mark_own." }, { status: 403 });
     if (!isManager && !["punchIn","punchOut","startOut","endOut","startBreak","endBreak"].includes(action)) {

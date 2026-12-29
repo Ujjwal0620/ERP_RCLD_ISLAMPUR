@@ -131,9 +131,13 @@ export default function EmployeeDayBatches({ initialDate }: { initialDate?: stri
     setRowsLoading(true);
     try {
       const res = await fetch(`/api/employee/batches/${batch.id}/attendance?date=${encodeURIComponent(date)}`, { cache: "no-store" });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Unable to load attendance.");
-      setRows(json.rows || []);
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json?.ok === false) {
+        const detail = json?.detail ? ` (${json.detail})` : "";
+        throw new Error(`${json?.error || "Unable to load attendance."}${detail}`);
+      }
+      setRows(Array.isArray(json.rows) ? json.rows : []);
+      setMsg(null);
     } catch (err) {
       setMsg({ text: err instanceof Error ? err.message : "Unable to load attendance.", ok: false });
     } finally {
@@ -154,9 +158,13 @@ export default function EmployeeDayBatches({ initialDate }: { initialDate?: stri
           records: rows.map((r) => ({ studentId: r.studentId, status: r.status, remark: r.remark || "" })),
         }),
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Unable to save attendance.");
-      setMsg({ text: "Attendance saved successfully.", ok: true });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json?.ok === false) {
+        const detail = json?.detail ? ` (${json.detail})` : "";
+        const code = json?.code ? ` [${json.code}]` : "";
+        throw new Error(`${json?.error || "Unable to save attendance."}${detail}${code}`);
+      }
+      setMsg({ text: `Attendance saved successfully (${Number(json.saved || 0)} students).`, ok: true });
       await load(date);
     } catch (err) {
       setMsg({ text: err instanceof Error ? err.message : "Unable to save attendance.", ok: false });

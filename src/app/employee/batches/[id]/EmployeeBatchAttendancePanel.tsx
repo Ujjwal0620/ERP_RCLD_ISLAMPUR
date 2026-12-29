@@ -19,11 +19,14 @@ export default function EmployeeBatchAttendancePanel({ batchId }: { batchId: str
     setLoading(true); setMsg(null);
     try {
       const res = await fetch(`/api/employee/batches/${batchId}/attendance?date=${date}`, { cache: "no-store" });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Unable to load batch attendance.");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.ok === false) {
+        const detail = data?.detail ? ` (${data.detail})` : "";
+        throw new Error(`${data?.error || "Unable to load batch attendance."}${detail}`);
+      }
       setRows(Array.isArray(data.rows) ? data.rows : []);
       setMarkedByName(String(data.markedByName || ""));
-    } catch (e: unknown) { setMsg({ text: e instanceof Error ? e.message : "Unable to load.", ok: false }); }
+    } catch (e: unknown) { setMsg({ text: e instanceof Error ? e.message : "Unable to load batch attendance.", ok: false }); }
     finally { setLoading(false); }
   }, [date, batchId]);
   useEffect(() => { void load(); }, [load]);
@@ -36,12 +39,16 @@ export default function EmployeeBatchAttendancePanel({ batchId }: { batchId: str
     setSaving(true); setMsg(null);
     try {
       const res = await fetch(`/api/employee/batches/${batchId}/attendance`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ date, records: rows.map((r) => ({ studentId: r.studentId, status: r.status, remark: r.remark || "" })) }) });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Unable to save attendance.");
-      setMsg({ text: `Attendance saved for ${date}${data.markedByName ? ` by ${data.markedByName}` : ""}.`, ok: true });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.ok === false) {
+        const detail = data?.detail ? ` (${data.detail})` : "";
+        const code = data?.code ? ` [${data.code}]` : "";
+        throw new Error(`${data?.error || "Unable to save attendance."}${detail}${code}`);
+      }
+      setMsg({ text: `Attendance saved for ${date}${data.markedByName ? ` by ${data.markedByName}` : ""} (${Number(data.saved || 0)} students).`, ok: true });
       if (data.markedByName) setMarkedByName(String(data.markedByName));
       await load();
-    } catch (e: unknown) { setMsg({ text: e instanceof Error ? e.message : "Unable to save.", ok: false }); }
+    } catch (e: unknown) { setMsg({ text: e instanceof Error ? e.message : "Unable to save attendance.", ok: false }); }
     finally { setSaving(false); }
   }
 

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import mongoose from "mongoose";
 import { z } from "zod";
 import { connectToDatabase } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
@@ -16,8 +17,9 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   try {
     const user = await requireUser();
     if (user.role !== "EMPLOYEE") return NextResponse.json({ error: "Employee access required." }, { status: 403 });
-    if (!user.employeeId) return NextResponse.json({ error: "Employee account not linked." }, { status: 403 });
+    if (!user.employeeId || !mongoose.isValidObjectId(user.employeeId)) return NextResponse.json({ error: "Employee account not linked." }, { status: 403 });
     const { id } = await params;
+    if (!mongoose.isValidObjectId(id)) return NextResponse.json({ error: "Invalid task id." }, { status: 400 });
     const body = patchSchema.safeParse(await request.json().catch(() => ({})));
     if (!body.success) return NextResponse.json({ error: "Invalid task update." }, { status: 400 });
     await connectToDatabase();

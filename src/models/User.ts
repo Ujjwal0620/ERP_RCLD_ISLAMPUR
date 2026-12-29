@@ -16,7 +16,7 @@ const userSchema = new Schema({
   // Legacy permissions field preserved for backward compat.
   permissions: { type: [String], default: [] },
   // Additive RBAC fields
-  employeeId: { type: Schema.Types.ObjectId, ref: "Employee", default: null, index: true },
+  employeeId: { type: Schema.Types.ObjectId, ref: "Employee", default: null },
   isActive: { type: Boolean, default: true, index: true },
   mustChangePassword: { type: Boolean, default: false },
   permissionOverrides: { type: permissionOverrideSchema, default: () => ({ allow: [], deny: [] }) },

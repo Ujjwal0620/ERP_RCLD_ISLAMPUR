@@ -21,6 +21,8 @@ import StudentAttendance from "@/models/StudentAttendance";
 export type EmployeeScope = {
   id?: string;
   employeeId?: string;
+  employeeCode?: string;
+  name?: string;
   role?: string;
   permissions?: string[];
 };
@@ -62,43 +64,119 @@ type AnyObj = Record<string, unknown>;
 
 const text = (value: unknown) => String(value ?? "").trim();
 
+/** Strictly validate an ObjectId value. Never throws; returns null for "" or junk. */
+function toValidObjectId(value: unknown): mongoose.Types.ObjectId | null {
+  if (!value) return null;
+  if (value instanceof mongoose.Types.ObjectId) return value;
+  const str = typeof value === "string" ? value.trim() : String(value).trim();
+  if (!str || !mongoose.isValidObjectId(str)) return null;
+  return new mongoose.Types.ObjectId(str);
+}
+
+/** Safe ID extraction for ObjectId/string/populated refs. Never returns "[object Object]". */
+function idText(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "string") return value.trim();
+  if (typeof value === "number" || typeof value === "bigint") return String(value).trim();
+  if (value instanceof mongoose.Types.ObjectId) return value.toHexString();
+  if (typeof value === "object") {
+    const obj = value as { _id?: unknown; id?: unknown; toHexString?: () => string; toString?: () => string };
+    if (typeof obj.toHexString === "function") {
+      const hex = obj.toHexString();
+      if (typeof hex === "string" && /^[a-fA-F0-9]{24}$/.test(hex)) return hex;
+    }
+    if (obj._id !== undefined && obj._id !== value) {
+      const nested = idText(obj._id);
+      if (nested) return nested;
+    }
+    if (obj.id !== undefined && obj.id !== value) {
+      const nested = idText(obj.id);
+      if (nested) return nested;
+    }
+    const str = typeof obj.toString === "function" ? obj.toString() : "";
+    return str && str !== "[object Object]" ? str.trim() : "";
+  }
+  return "";
+}
+
 export function employeeHasViewAll(user: EmployeeScope): boolean {
-  if (user.role === "SUPER_ADMIN" || user.role === "OFFICE_ADMIN") return true;
+  const role = String(user.role || "").trim().toUpperCase();
+  if (role === "SUPER_ADMIN" || role === "OFFICE_ADMIN") return true;
   const list = user.permissions || [];
   return list.includes("*") || list.includes("batches.view_all") || list.includes("batches.manage_all");
 }
 
-/** Employee identifiers that may legitimately teach a batch or slot. */
+/** Employee identifiers (ObjectId, code, creator links) that may teach a batch or slot. */
 export function employeeIdentityKeys(user: EmployeeScope): string[] {
-  return [...new Set([text(user.employeeId), text(user.id)].filter(Boolean))];
+  const code = text(user.employeeCode);
+  const raw = [idText(user.employeeId), idText(user.id), code, code.toUpperCase()].filter(Boolean);
+  // Also include ObjectId-normalized forms for robustness.
+  const expanded = new Set<string>();
+  for (const v of raw) {
+    expanded.add(v);
+    if (mongoose.isValidObjectId(v)) expanded.add(String(new mongoose.Types.ObjectId(v)));
+  }
+  return [...expanded];
+}
+
+/** Full-name keys used only as a legacy fallback when a batch stores no faculty id. */
+function employeeNameKeys(user: EmployeeScope): string[] {
+  const name = text(user.name).toLowerCase().replace(/\s+/g, " ");
+  return name ? [name] : [];
+}
+
+function normalizeName(value: unknown): string {
+  return text(value).toLowerCase().replace(/\s+/g, " ");
+}
+
+function hasAnyFacultyId(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some((v) => Boolean(idText(v)));
+  return Boolean(idText(value));
 }
 
 function matchesFacultyRef(value: unknown, keys: string[]): boolean {
   if (!value) return false;
-  const normalized = text(value);
+  if (Array.isArray(value)) return value.some((v) => matchesFacultyRef(v, keys));
+  const normalized = idText(value);
   if (!normalized) return false;
   if (keys.includes(normalized)) return true;
-  return mongoose.isValidObjectId(normalized)
-    ? keys.includes(String(new mongoose.Types.ObjectId(normalized)))
-    : false;
+  if (mongoose.isValidObjectId(normalized)) {
+    const hex = String(new mongoose.Types.ObjectId(normalized));
+    if (keys.includes(hex)) return true;
+  }
+  // Fallback: name/code match only when value is a plain non-object-id string.
+  const raw = typeof value === "string" ? value.trim() : "";
+  return Boolean(raw && keys.includes(raw));
 }
 
 /** Slot-level ownership first; falls back to batch-level faculty/creator links. */
 export function slotMatchesEmployee(slot: AnyObj, user: EmployeeScope): boolean {
   const keys = employeeIdentityKeys(user);
-  if (!keys.length) return false;
-  if (matchesFacultyRef(slot.facultyId, keys)) return true;
-  if (Array.isArray(slot.facultyIds) && slot.facultyIds.some((v) => matchesFacultyRef(v, keys))) return true;
+  if (keys.length) {
+    if (matchesFacultyRef(slot.facultyId, keys)) return true;
+    if (Array.isArray(slot.facultyIds) && slot.facultyIds.some((v) => matchesFacultyRef(v, keys))) return true;
+  }
+  // Legacy name-only slot: match only when the slot stores no faculty id at all.
+  if (!hasAnyFacultyId(slot.facultyId) && !hasAnyFacultyId(slot.facultyIds)) {
+    const names = employeeNameKeys(user);
+    if (names.length && names.includes(normalizeName(slot.facultyName))) return true;
+  }
   return false;
 }
 
 export function batchLevelMatchesEmployee(batch: AnyObj, user: EmployeeScope): boolean {
   const keys = employeeIdentityKeys(user);
-  if (!keys.length) return false;
-  if (matchesFacultyRef(batch.facultyId, keys)) return true;
-  if (Array.isArray(batch.facultyIds) && batch.facultyIds.some((v) => matchesFacultyRef(v, keys))) return true;
-  if (matchesFacultyRef(batch.createdByEmployeeId, keys)) return true;
-  if (keys.includes(text(batch.createdByUserId))) return true;
+  if (keys.length) {
+    if (matchesFacultyRef(batch.facultyId, keys)) return true;
+    if (Array.isArray(batch.facultyIds) && batch.facultyIds.some((v) => matchesFacultyRef(v, keys))) return true;
+    if (matchesFacultyRef(batch.createdByEmployeeId, keys)) return true;
+    if (matchesFacultyRef(batch.createdByUserId, keys)) return true;
+  }
+  // Legacy name-only batch: match only when no batch-level faculty id exists.
+  if (!hasAnyFacultyId(batch.facultyId) && !hasAnyFacultyId(batch.facultyIds)) {
+    const names = employeeNameKeys(user);
+    if (names.length && names.includes(normalizeName(batch.facultyName))) return true;
+  }
   return false;
 }
 
@@ -157,20 +235,55 @@ export async function loadEmployeeDayBatches(input: {
   const weekday = weekdayNameOfIstDate(date);
   const viewAll = employeeHasViewAll(user);
   const keys = employeeIdentityKeys(user);
+  const rawName = text(user.name);
+  const nameRegex = rawName
+    ? new RegExp(`^${rawName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+")}$`, "i")
+    : null;
 
   // Batch query stays selective: live batches with today's weekday schedule and
   // (for non-view-all staff) a matching faculty link anywhere on the batch.
+  const scopeObjectIds = keys
+    .map((k) => toValidObjectId(k))
+    .filter((id): id is mongoose.Types.ObjectId => Boolean(id));
   const dayClause = { "schedule.day": weekday };
-  const scopeClause: Record<string, unknown> = viewAll || !keys.length
+  const scopeClause: Record<string, unknown> = viewAll || (!keys.length && !nameRegex)
     ? {}
     : {
         $or: [
-          { facultyId: keys.filter((k) => mongoose.isValidObjectId(k)).map((k) => new mongoose.Types.ObjectId(k)) },
-          { facultyIds: keys.filter((k) => mongoose.isValidObjectId(k)).map((k) => new mongoose.Types.ObjectId(k)) },
-          { createdByEmployeeId: keys.filter((k) => mongoose.isValidObjectId(k)).map((k) => new mongoose.Types.ObjectId(k)) },
-          { createdByUserId: keys.filter((k) => mongoose.isValidObjectId(k)).map((k) => new mongoose.Types.ObjectId(k)) },
-          { "schedule.facultyId": { $in: keys } },
-          { "schedule.facultyIds": { $in: keys } },
+          // ObjectId fields: pass only validated ObjectIds, never "".
+          ...(scopeObjectIds.length ? [
+            { facultyId: { $in: scopeObjectIds } },
+            { facultyIds: { $in: scopeObjectIds } },
+            { createdByEmployeeId: { $in: scopeObjectIds } },
+            { createdByUserId: { $in: scopeObjectIds } },
+          ] : []),
+          // schedule[].facultyId is a String in the schema.
+          ...(keys.length ? [
+            { "schedule.facultyId": { $in: keys } },
+            { "schedule.facultyIds": { $in: keys } },
+          ] : []),
+          ...(nameRegex ? [
+            // Legacy batches that store only a faculty display name. The
+            // batch-level facultyId is an ObjectId path, so never query it with
+            // "" — only check missing/null. schedule.facultyId is a String.
+            {
+              $and: [
+                { $or: [{ facultyId: { $exists: false } }, { facultyId: null }] },
+                { $or: [{ facultyIds: { $exists: false } }, { facultyIds: { $size: 0 } }, { facultyIds: null }] },
+                { facultyName: nameRegex },
+              ],
+            },
+            {
+              schedule: {
+                $elemMatch: {
+                  $and: [
+                    { $or: [{ facultyId: { $exists: false } }, { facultyId: null }, { facultyId: "" }] },
+                    { facultyName: nameRegex },
+                  ],
+                },
+              },
+            },
+          ] : []),
         ],
       };
 

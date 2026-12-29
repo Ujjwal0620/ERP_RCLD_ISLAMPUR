@@ -56,7 +56,7 @@ const updateSchema = z.object({
   status: z.enum(["PLANNED", "ACTIVE", "COMPLETED", "CANCELLED"]).optional(),
   room: z.string().trim().max(80).optional(),
   notes: z.string().trim().max(2000).optional(),
-  schedule: z.array(slotSchema).max(100).optional(),
+  schedule: z.array(slotSchema).max(500).optional(),
   active: z.boolean().optional(),
 });
 

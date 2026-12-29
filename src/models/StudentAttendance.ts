@@ -15,9 +15,14 @@ const schema = new Schema(
     batchCode: { type: String, default: "", trim: true, index: true },
     batchName: { type: String, default: "", trim: true },
     date: { type: String, required: true, trim: true, index: true }, // YYYY-MM-DD
+    dateIST: { type: String, default: "", trim: true, index: true }, // additive alias (YYYY-MM-DD IST)
+    monthKey: { type: String, default: "", trim: true, index: true }, // YYYY-MM
     subject: { type: String, default: "", trim: true, maxlength: 160 },
     sessionNote: { type: String, default: "", trim: true, maxlength: 500 },
     records: { type: [recordSchema], default: [] },
+    markedByEmployeeId: { type: Schema.Types.ObjectId, ref: "Employee", default: null },
+    markedByUserId: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    markedByName: { type: String, default: "", trim: true, maxlength: 160 },
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
     updatedBy: { type: Schema.Types.ObjectId, ref: "User" },
   },

@@ -87,7 +87,7 @@ const TIPS = {
   admission: "Admission (today / month): listed students whose IST admissionDate (or dateOfAdmission) falls on the selected day / selected month.",
   referral: "Referral Form Collected (today / month): listed students admitted with a referral source (linked referral, referral name or reference) on the selected IST day / month.",
   diploma: "Diploma A/B series: A1–A48 and B1–B48. Active batches without an A/B/C/S series fall back to their linked Course category so no active batch is dropped.",
-  coding: "Coding C series: C1–C20. Active batches without an A/B/C/S series fall back to their linked Course category so no active batch is dropped.",
+  coding: "Coding C series: C1–C20 plus SM I–VI / Robotics / coding course names. Active batches without an A/B/C/S series fall back to their linked Course category so no active batch is dropped.",
   school: "School S series: S1–S24. Active batches without an A/B/C/S series fall back to their linked Course category so no active batch is dropped.",
 };
 

@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
+import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
+import { hasPermission } from "@/lib/rbac";
 import Employee from "@/models/Employee";
 import EmployeeAttendance from "@/models/EmployeeAttendance";
 
@@ -20,7 +22,23 @@ function calculateTimes(record: Rec | null | undefined, at = new Date()) {
 }
 function hasOpenOut(record: Rec | null | undefined) { return (((record?.outTimes as Rec[]) || []).some((x) => !x.end)); }
 function hasOpenBreak(record: Rec | null | undefined) { return (((record?.breaks as Rec[]) || []).some((x) => !x.end)); }
-function canManage(user: { role?: string; permissions?: string[] } | null | undefined) { return user?.role === "SUPER_ADMIN" || user?.role === "OFFICE_ADMIN" || (user?.permissions || []).includes("attendance.manage_all"); }
+function canManage(user: { role?: string; permissions?: string[] } | null | undefined) { return hasPermission(user as any, "attendance.manage_all"); }
+function canMarkOwn(user: { role?: string; permissions?: string[] } | null | undefined) { return canManage(user) || hasPermission(user as any, "attendance.mark_own"); }
+function canViewOwn(user: { role?: string; permissions?: string[] } | null | undefined) { return canManage(user) || hasPermission(user as any, "attendance.view_own") || canMarkOwn(user); }
+
+async function resolveEmployeeId(user: { employeeId?: string; employeeCode?: string; email?: string; role?: string }) {
+  const direct = String(user.employeeId || "").trim();
+  if (direct && mongoose.isValidObjectId(direct)) return direct;
+  const code = String(user.employeeCode || "").trim().toUpperCase();
+  const email = String(user.email || "").trim().toLowerCase();
+  const ors: Record<string, unknown>[] = [];
+  if (direct && mongoose.isValidObjectId(direct)) ors.push({ _id: direct });
+  if (code) ors.push({ employeeId: code });
+  if (email) ors.push({ personalEmail: email }, { "portalAccess.loginEmail": email });
+  if (!ors.length) return "";
+  const emp = await Employee.findOne({ $or: ors, isDeleted: { $ne: true } }).select("_id employeeId fullName").lean() as Rec | null;
+  return emp?._id ? String(emp._id) : "";
+}
 
 export async function GET(request: Request) {
   try {
@@ -29,6 +47,7 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const date = (url.searchParams.get("date") || nowDate()).trim();
     const isManager = canManage(user);
+    if (!isManager && !canViewOwn(user)) return NextResponse.json({ error: "Permission denied." }, { status: 403 });
 
     if (isManager && !url.searchParams.get("employeeId")) {
       const employees = await Employee.find({ isDeleted: false }).select("_id fullName employeeId status designation department").sort({ fullName: 1 }).lean();
@@ -52,18 +71,20 @@ export async function GET(request: Request) {
       });
     }
 
+    const ownEmployeeId = String(user.employeeId || "") || await resolveEmployeeId(user);
+
     if (url.searchParams.get("history") === "1") {
       const month = String(url.searchParams.get("month") || nowDate().slice(0, 7));
       if (!/^\d{4}-\d{2}$/.test(month)) return NextResponse.json({ error: "Month must use YYYY-MM format." }, { status: 400 });
-      const targetEmpId = isManager && url.searchParams.get("employeeId") ? String(url.searchParams.get("employeeId")) : String(user.employeeId || "");
-      if (!targetEmpId) return NextResponse.json({ error: "Employee account not linked." }, { status: 403 });
-      const history = await EmployeeAttendance.find({ employeeId: targetEmpId, date: new RegExp("^" + month) }).sort({ date: -1 }).lean();
+      const targetEmpId = isManager && url.searchParams.get("employeeId") ? String(url.searchParams.get("employeeId")) : ownEmployeeId;
+      if (!targetEmpId) return NextResponse.json({ error: "Employee account not linked. Contact Super Admin." }, { status: 403 });
+      const history = await EmployeeAttendance.find({ employeeId: targetEmpId, date: new RegExp(`^${month}`) }).sort({ date: -1 }).lean();
       return NextResponse.json({ month, history: (history as Rec[]).map((record) => ({ ...record, ...calculateTimes(record as Rec) })) });
     }
 
-    const target = isManager && url.searchParams.get("employeeId") ? String(url.searchParams.get("employeeId")) : String(user.employeeId || "");
-    if (!target) return NextResponse.json({ error: "Employee account not linked." }, { status: 403 });
-    if (!isManager && String(user.employeeId) !== target) return NextResponse.json({ error: "Forbidden." }, { status: 403 });
+    const target = isManager && url.searchParams.get("employeeId") ? String(url.searchParams.get("employeeId")) : ownEmployeeId;
+    if (!target) return NextResponse.json({ error: "Employee account not linked. Contact Super Admin." }, { status: 403 });
+    if (!isManager && ownEmployeeId !== target) return NextResponse.json({ error: "Forbidden." }, { status: 403 });
 
     const employee = await Employee.findById(target).select("_id fullName employeeId department designation").lean();
     const record = await EmployeeAttendance.findOne({ employeeId: target, date }).lean();
@@ -82,10 +103,12 @@ export async function POST(request: Request) {
     const body = await request.json().catch(() => ({}));
     const action = String(body.action || "");
     const isManager = canManage(user);
+    const ownEmployeeId = String(user.employeeId || "") || await resolveEmployeeId(user);
     const date = isManager ? String(body.date || nowDate()) : nowDate();
-    const target = isManager && body.employeeId ? String(body.employeeId) : String(user.employeeId || "");
-    if (!target) return NextResponse.json({ error: "Employee account not linked." }, { status: 403 });
-    if (!isManager && target !== String(user.employeeId || "")) return NextResponse.json({ error: "Forbidden." }, { status: 403 });
+    const target = isManager && body.employeeId ? String(body.employeeId) : ownEmployeeId;
+    if (!target) return NextResponse.json({ error: "Employee account not linked. Contact Super Admin." }, { status: 403 });
+    if (!isManager && target !== ownEmployeeId) return NextResponse.json({ error: "Forbidden." }, { status: 403 });
+    if (!isManager && !canMarkOwn(user)) return NextResponse.json({ error: "Permission denied. Missing attendance.mark_own." }, { status: 403 });
     if (!isManager && !["punchIn","punchOut","startOut","endOut","startBreak","endBreak"].includes(action)) {
       return NextResponse.json({ error: "Forbidden." }, { status: 403 });
     }
@@ -97,19 +120,23 @@ export async function POST(request: Request) {
     const actor = user.name || user.email || "system";
 
     if (action === "punchIn") {
-      if (record?.punchIn) return NextResponse.json({ error: "Punch in already recorded." }, { status: 409 });
-      record = await EmployeeAttendance.findOneAndUpdate(
-        { employeeId: target, date },
-        { $set: { punchIn: new Date(), status: "Present", updatedBy: actor, employeeCode: String((employee as Rec).employeeId || ""), employeeName: String((employee as Rec).fullName || ""), source: isManager ? "ADMIN" : "SELF" }, $setOnInsert: { employeeId: target, date, createdBy: actor, outTimes: [], breaks: [] } },
-        { upsert: true, new: true }
-      );
+      // Idempotent: if already punched in, return current record instead of hard error.
+      if (!record?.punchIn) {
+        record = await EmployeeAttendance.findOneAndUpdate(
+          { employeeId: target, date },
+          { $set: { punchIn: new Date(), status: "Present", updatedBy: actor, employeeCode: String((employee as Rec).employeeId || ""), employeeName: String((employee as Rec).fullName || ""), source: isManager ? "ADMIN" : "SELF" }, $setOnInsert: { employeeId: target, date, createdBy: actor, outTimes: [], breaks: [] } },
+          { upsert: true, new: true }
+        );
+      }
     } else if (action === "punchOut") {
       if (!record?.punchIn) return NextResponse.json({ error: "Punch in is required first." }, { status: 400 });
-      if (record.punchOut) return NextResponse.json({ error: "Punch out already recorded." }, { status: 409 });
-      if (hasOpenOut(record) || hasOpenBreak(record)) return NextResponse.json({ error: "Close the active break or out-time before punching out." }, { status: 409 });
-      const punchOut = new Date();
-      const times = calculateTimes(record, punchOut);
-      record = await EmployeeAttendance.findByIdAndUpdate(String((record as Rec)._id), { $set: { punchOut, totalMinutes: times.totalMinutes, workMinutes: times.workMinutes, updatedBy: actor } }, { new: true }) as unknown as Rec | null;
+      // Idempotent: if already punched out, return current record.
+      if (!record.punchOut) {
+        if (hasOpenOut(record) || hasOpenBreak(record)) return NextResponse.json({ error: "Close the active break or out-time before punching out." }, { status: 409 });
+        const punchOut = new Date();
+        const times = calculateTimes(record, punchOut);
+        record = await EmployeeAttendance.findByIdAndUpdate(String((record as Rec)._id), { $set: { punchOut, totalMinutes: times.totalMinutes, workMinutes: times.workMinutes, updatedBy: actor } }, { new: true }) as unknown as Rec | null;
+      }
     } else if (action === "startOut") {
       if (!record?.punchIn || record.punchOut) return NextResponse.json({ error: "You must be punched in and not punched out." }, { status: 400 });
       if (hasOpenOut(record) || hasOpenBreak(record)) return NextResponse.json({ error: "Close the active break or out-time before starting another out-time." }, { status: 409 });

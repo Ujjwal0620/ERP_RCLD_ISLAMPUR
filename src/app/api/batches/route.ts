@@ -44,7 +44,7 @@ const createSchema = z.object({
   status: z.enum(["PLANNED", "ACTIVE", "COMPLETED", "CANCELLED"]).optional().default("PLANNED"),
   room: z.string().trim().max(80).optional().default(""),
   notes: z.string().trim().max(2000).optional().default(""),
-  schedule: z.array(slotSchema).max(100).optional().default([]),
+  schedule: z.array(slotSchema).max(500).optional().default([]),
 });
 
 /** Empty strings become null; invalid values also become null (never Invalid Date). */

@@ -94,10 +94,10 @@ The exact route, page, model, component, library, script and environment-variabl
 > **Auto-generated inventory — do not edit this block by hand.**
 > Run `npm run context:update` after adding or removing routes, models, pages, components, scripts, or environment variables. `npm run context:check` fails when this block is stale.
 
-- **Source commit:** `dbb8a84` (branch `main`)
-- **Generated at:** `2026-12-26T07:26:06.997Z`
+- **Source commit:** `d6d473d` (branch `main`)
+- **Generated at:** `2026-12-29T04:16:44.989Z`
 - **Package:** `rcld-islampur-erp@0.2.0` · Node `>=20.9.0`
-- **Source size:** 361 files / 58,576 lines under `src/`; 18 docs; 7 scripts.
+- **Source size:** 362 files / 58,869 lines under `src/`; 18 docs; 7 scripts.
 
 ### Stack (from package.json)
 
@@ -306,7 +306,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | `/dashboard/students` | `src/app/dashboard/students/loading.tsx` |
 | `/employee` | `src/app/employee/layout.tsx` |
 
-### Mongoose Models (40)
+### Mongoose Models (41)
 
 | Model | Collection | File |
 | --- | --- | --- |
@@ -314,6 +314,7 @@ The exact route, page, model, component, library, script and environment-variabl
 | AuditLog | Mongoose default | `src/models/AuditLog.ts` |
 | Batch | Mongoose default | `src/models/Batch.ts` |
 | BatchCounter | batch_counters | `src/models/BatchCounter.ts` |
+| BatchReferralFormEntry | Mongoose default | `src/models/BatchReferralFormEntry.ts` |
 | Course | Mongoose default | `src/models/Course.ts` |
 | CourseContent | Mongoose default | `src/models/CourseContent.ts` |
 | Employee | Mongoose default | `src/models/Employee.ts` |

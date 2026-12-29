@@ -11,6 +11,7 @@ export default function EmployeeBatchAttendancePanel({ batchId }: { batchId: str
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState("");
+  const [markedByName, setMarkedByName] = useState("");
 
   async function load() {
     setLoading(true); setMsg("");
@@ -19,6 +20,7 @@ export default function EmployeeBatchAttendancePanel({ batchId }: { batchId: str
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Unable to load batch attendance.");
       setRows(Array.isArray(data.rows) ? data.rows : []);
+      setMarkedByName(String(data.markedByName || ""));
     } catch (e: unknown) { setMsg(e instanceof Error ? e.message : "Unable to load."); }
     finally { setLoading(false); }
   }
@@ -34,7 +36,7 @@ export default function EmployeeBatchAttendancePanel({ batchId }: { batchId: str
       const res = await fetch(`/api/employee/batches/${batchId}/attendance`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ date, records: rows.map((r) => ({ studentId: r.studentId, status: r.status, remark: r.remark || "" })) }) });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Unable to save attendance.");
-      setMsg(`Attendance saved for ${date}.`);
+      setMsg(`Attendance saved for ${date}${data.markedByName ? ` by ${data.markedByName}` : ""}.`); if (data.markedByName) setMarkedByName(String(data.markedByName));
       await load();
     } catch (e: unknown) { setMsg(e instanceof Error ? e.message : "Unable to save."); }
     finally { setSaving(false); }
@@ -49,6 +51,7 @@ export default function EmployeeBatchAttendancePanel({ batchId }: { batchId: str
       </div>
     </div>
     {msg ? <p style={{ marginBottom: 10, color: msg.includes("saved") ? "#027a48" : "#b42318" }}>{msg}</p> : null}
+    {markedByName ? <p style={{ marginBottom: 10, fontSize: 12, color: "var(--muted)" }}>Last marked by: <b>{markedByName}</b></p> : null}
     <div className="table-wrap"><table className="data-table"><thead><tr><th>ST Code</th><th>Student</th><th>Status</th><th>Remark</th></tr></thead><tbody>
       {rows.map((r, idx) => <tr key={r.studentId}>
         <td>{r.stCode || "—"}</td>

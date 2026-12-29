@@ -50,7 +50,7 @@ export type ReportCategory = "DIPLOMA" | "CODING" | "SCHOOL";
 export const REPORT_CATEGORIES: ReportCategory[] = ["DIPLOMA", "CODING", "SCHOOL"];
 export const CATEGORY_LABELS: Record<ReportCategory, string> = {
   DIPLOMA: "Diploma (A/B)",
-  CODING: "Coding (C)",
+  CODING: "Coding (C · SM I–VI, Robotics)",
   SCHOOL: "School (S)",
 };
 export const SERIES_BOUNDS: Record<ReportCategory, string> = {
@@ -67,9 +67,9 @@ export type ReportMetrics = {
   idCardIssuedToday: number;
   idCardIssuedTotal: number;
   dropoutToday: number;
-  dropoutMonth: number;
+  dropoutMonth: number;      // total dropout count in scope
   admissionToday: number;
-  admissionMonth: number;
+  admissionMonth: number;    // total students in scope/category (all-time listed)
   referralToday: number;
   referralMonth: number;
 };
@@ -428,29 +428,75 @@ export async function loadDailyStudentSummary(input: {
     }
   }
 
-  // ID card issues for listed students (aggregated by IST issuedAt date).
+  // ID card issues for listed students (union of IdCardIssue log + Student issued fields).
+  // totalIssuedTillDate = cumulative unique students issued till end of selected IST date.
   const listedStudentIds = [...studentById.keys()].map((id) => new mongoose.Types.ObjectId(id));
-  const issueRows: Array<{ _id: mongoose.Types.ObjectId; today: number; total: number }> = listedStudentIds.length
-    ? await IdCardIssue.aggregate([
-        { $match: { studentId: { $in: listedStudentIds }, status: "Downloaded" } },
-        {
-          $group: {
-            _id: "$studentId",
-            total: { $sum: 1 },
-            today: {
-              $sum: {
-                $cond: [
-                  { $eq: [{ $dateToString: { format: "%Y-%m-%d", date: "$issuedAt", timezone: "Asia/Kolkata" } }, date] },
-                  1, 0,
-                ],
+  const dateEndExclusive = new Date(`${date}T00:00:00.000+05:30`);
+  // end of selected IST day
+  const dateEndExclusiveNext = new Date(dateEndExclusive.getTime() + 24 * 60 * 60 * 1000);
+
+  const [issueRows, issuedStudents] = await Promise.all([
+    listedStudentIds.length
+      ? IdCardIssue.aggregate([
+          { $match: { studentId: { $in: listedStudentIds }, status: "Downloaded" } },
+          {
+            $group: {
+              _id: "$studentId",
+              total: {
+                $sum: {
+                  $cond: [
+                    { $and: [{ $ne: ["$issuedAt", null] }, { $lt: ["$issuedAt", dateEndExclusiveNext] }] },
+                    1, 0,
+                  ],
+                },
               },
+              today: {
+                $sum: {
+                  $cond: [
+                    { $eq: [{ $dateToString: { format: "%Y-%m-%d", date: "$issuedAt", timezone: "Asia/Kolkata" } }, date] },
+                    1, 0,
+                  ],
+                },
+              },
+              anyTotal: { $sum: 1 },
             },
           },
-        },
-      ]).catch(() => [] as Array<{ _id: mongoose.Types.ObjectId; today: number; total: number }>)
-    : [];
+        ]).catch(() => [] as Array<{ _id: mongoose.Types.ObjectId; today: number; total: number; anyTotal: number }>)
+      : Promise.resolve([] as Array<{ _id: mongoose.Types.ObjectId; today: number; total: number; anyTotal: number }>),
+    listedStudentIds.length
+      ? Student.find({
+          _id: { $in: listedStudentIds },
+          $or: [
+            { idCardNumber: { $nin: [null, ""] } },
+            { idCardNo: { $nin: [null, ""] } },
+            { isDownloaded: true },
+            { isIdDownloaded: true },
+          ],
+        })
+          .select("_id idIssuedAt lastDownloadedAt idCardNumber idCardNo isDownloaded isIdDownloaded")
+          .lean()
+          .catch(() => [] as AnyObj[])
+      : Promise.resolve([] as AnyObj[]),
+  ]);
+
   const issuesByStudent = new Map<string, { today: number; total: number }>();
-  for (const row of issueRows) issuesByStudent.set(String(row._id), { today: Number(row.today || 0), total: Number(row.total || 0) });
+  for (const row of issueRows as Array<{ _id: mongoose.Types.ObjectId; today: number; total: number; anyTotal?: number }>) {
+    const total = Number(row.total || 0) || Number(row.anyTotal || 0);
+    issuesByStudent.set(String(row._id), { today: Number(row.today || 0), total: total > 0 ? 1 : 0 });
+  }
+  for (const st of issuedStudents as AnyObj[]) {
+    const sid = str(st._id);
+    const issuedAt = (st.idIssuedAt || st.lastDownloadedAt || null) as Date | string | null;
+    const issuedKey = istDateKey(issuedAt);
+    // If no timestamp, count as issued-till-date (historical) but not "today" unless date matches.
+    const issuedTillDate = issuedAt ? (new Date(issuedAt as string | Date).getTime() < dateEndExclusiveNext.getTime()) : true;
+    const issuedToday = issuedKey === date;
+    const prev = issuesByStudent.get(sid) || { today: 0, total: 0 };
+    issuesByStudent.set(sid, {
+      today: Math.max(prev.today, issuedToday ? 1 : 0),
+      total: Math.max(prev.total, issuedTillDate ? 1 : 0),
+    });
+  }
 
   // Dropout events affecting scope batches within the IST month.
   const dropoutRows: AnyObj[] = monthStart && monthEnd && objectIds.length
@@ -550,10 +596,12 @@ export async function loadDailyStudentSummary(input: {
     const seats = batchStudents.get(batch.id) || new Set<string>();
     const weekSet = weekPresent.get(batch.id) || new Set<string>();
     const todaySet = todayPresent.get(batch.id) || new Set<string>();
+    const markedToday = attendanceRows.some((r) => str(r.batchId) === batch.id && str(r.date) === date);
+    const scheduledOrMarkedToday = batch.scheduledToday || markedToday;
     batch.listedStudents = seats.size;
     batch.totalPresent = [...weekSet].filter((sid) => seats.has(sid)).length;
-    batch.todayListedSeats = seats.size;
-    batch.todayPresent = Math.min(seats.size, todaySet.size);
+    batch.todayListedSeats = scheduledOrMarkedToday ? seats.size : 0;
+    batch.todayPresent = scheduledOrMarkedToday ? Math.min(seats.size, todaySet.size) : 0;
     const own = computeMetrics([batch.id]);
     batch.idCardIssuedToday = own.idCardIssuedToday;
     batch.idCardIssuedTotal = own.idCardIssuedTotal;
@@ -565,16 +613,15 @@ export async function loadDailyStudentSummary(input: {
     batch.referralMonth = own.referralMonth;
     batch.attendanceStatus = !attendanceMarked.has(batch.id)
       ? "NOT_MARKED"
-      : seats.size > 0 && batch.todayPresent >= seats.size ? "COMPLETE" : "PARTIAL";
+      : seats.size > 0 && Math.min(seats.size, todaySet.size) >= seats.size ? "COMPLETE" : "PARTIAL";
   }
 
-  // Teacher-wise rows cover every teacher with batches scheduled on the day.
-  const teacherIds = [...new Set(
-    allBatches.filter((b) => b.scheduledToday && b.teacherId).map((b) => b.teacherId)
-  )];
+  // Teacher-wise rows cover every teacher with batches in scope.
+  const teacherIds = [...new Set(allBatches.filter((b) => b.teacherId).map((b) => b.teacherId))];
   const teachers: TeacherAttendanceRow[] = teacherIds.map((tid) => {
     const emp = employeeById.get(tid);
-    const ownBatches = allBatches.filter((b) => b.teacherId === tid && b.scheduledToday);
+    const ownBatches = allBatches.filter((b) => b.teacherId === tid);
+    const ownScheduledToday = ownBatches.filter((b) => b.scheduledToday);
     const ids = ownBatches.map((b) => b.id);
     const categories = {} as Record<ReportCategory, ReportMetrics>;
     for (const cat of REPORT_CATEGORIES) {
@@ -590,15 +637,51 @@ export async function loadDailyStudentSummary(input: {
       designation: str(emp?.designation),
       metrics: computeMetrics(ids, { teacherId: tid, referralEmployeeId: tid }),
       categories,
-      batches: ownBatches,
+      // Show today's scheduled batches first for the drawer; keep others available via scope.
+      batches: ownScheduledToday.length ? ownScheduledToday : ownBatches,
     };
   }).sort((a, b) => a.name.localeCompare(b.name));
 
-  const dayBatchIds = allBatches.filter((b) => b.scheduledToday).map((b) => b.id);
+  // Day total includes all in-scope batches; today's present denominator is limited
+  // to batches scheduled/marked today inside computeMetrics.
+  const dayBatchIds = allBatches.map((b) => b.id);
   const dayTotal = computeMetrics(dayBatchIds);
+  // Override Day Total listed/admissions/referrals/id/dropout to be truly global for
+  // the institute (deduped) so it matches admin expectations (all courses/categories).
+  const allStudents = [...studentById.values()].filter((row) => String(row.status || "").toUpperCase() !== "ARCHIVED" && row.archived !== true);
+  const allStudentIds = new Set(allStudents.map((s) => str(s._id)));
+  dayTotal.listedStudents = allStudentIds.size;
+  // recompute admission/referral/id card across all listed students regardless of scheduled batch
+  dayTotal.admissionToday = 0; dayTotal.admissionMonth = 0; dayTotal.referralToday = 0; dayTotal.referralMonth = 0;
+  dayTotal.idCardIssuedToday = 0; dayTotal.idCardIssuedTotal = 0;
+  for (const sid of allStudentIds) {
+    const st = studentById.get(sid);
+    if (!st) continue;
+    const key = admissionKeyOf(st);
+    if (key === date) dayTotal.admissionToday += 1;
+    // admissionMonth here means total students in category/institute as per master-fix prompt context.
+    dayTotal.admissionMonth += 1;
+    if (hasReferral(st)) {
+      if (key === date) dayTotal.referralToday += 1;
+      if (key.slice(0, 7) === monthKey) dayTotal.referralMonth += 1;
+    }
+    const issue = issuesByStudent.get(sid);
+    if (issue) { dayTotal.idCardIssuedToday += issue.today; dayTotal.idCardIssuedTotal += issue.total; }
+  }
+  // Dropout day total = deduped across scope events by student+date already in dropoutEvents; count those in month/day.
+  const dayDropStudents = new Set<string>();
+  const monthDropStudents = new Set<string>();
+  for (const ev of dropoutEvents) {
+    if (ev.dateKey === date) dayDropStudents.add(ev.studentId);
+    if (ev.dateKey.slice(0,7) === monthKey) monthDropStudents.add(ev.studentId);
+  }
+  dayTotal.dropoutToday = dayDropStudents.size;
+  dayTotal.dropoutMonth = monthDropStudents.size;
+
   const categories = {} as Record<ReportCategory, ReportMetrics>;
   for (const cat of REPORT_CATEGORIES) {
     categories[cat] = computeMetrics(dayBatchIds.filter((id) => allBatches.find((b) => b.id === id)?.category === cat));
+    // Category totals should represent totals in that category (all batches in category), which computeMetrics already does.
   }
 
   const scopeEmployee = input.user.employeeId && mongoose.isValidObjectId(input.user.employeeId)

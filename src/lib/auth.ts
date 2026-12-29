@@ -90,14 +90,44 @@ export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
       overrides: (user as { permissionOverrides?: unknown }).permissionOverrides,
       policy,
     });
+
+    let employeeId = (user as { employeeId?: unknown }).employeeId ? String((user as { employeeId?: unknown }).employeeId) : "";
+    let employeeCode = String((user as { employeeCode?: string }).employeeCode || "").trim().toUpperCase();
+
+    // Fallback for legacy/partially-linked employee users: resolve Employee by
+    // email/code so self-attendance and assigned-batch access never fail with
+    // "Employee profile not linked" when the link exists in Employee records.
+    if (role === "EMPLOYEE" && (!employeeId || !employeeCode)) {
+      try {
+        const Employee = (await import("@/models/Employee")).default;
+        const email = String((user as { email?: string }).email || "").trim().toLowerCase();
+        const ors: Record<string, unknown>[] = [];
+        if (employeeId) {
+          const mongoose = (await import("mongoose")).default;
+          if (mongoose.isValidObjectId(employeeId)) ors.push({ _id: employeeId });
+        }
+        if (employeeCode) ors.push({ employeeId: employeeCode });
+        if (email) ors.push({ personalEmail: email }, { "portalAccess.loginEmail": email });
+        if (ors.length) {
+          const emp = await Employee.findOne({ $or: ors, isDeleted: { $ne: true } }).select("_id employeeId fullName").lean() as { _id?: unknown; employeeId?: string } | null;
+          if (emp?._id) {
+            employeeId = employeeId || String(emp._id);
+            employeeCode = employeeCode || String(emp.employeeId || "").trim().toUpperCase();
+          }
+        }
+      } catch {
+        // Read-only fallback; ignore and continue with available session fields.
+      }
+    }
+
     return {
       id: String(user._id),
       name: user.name,
       email: user.email,
       role,
       permissions,
-      employeeId: (user as { employeeId?: unknown }).employeeId ? String((user as { employeeId?: unknown }).employeeId) : "",
-      employeeCode: String((user as { employeeCode?: string }).employeeCode || ""),
+      employeeId,
+      employeeCode,
       mustChangePassword: Boolean((user as { mustChangePassword?: boolean }).mustChangePassword),
     };
   } catch {

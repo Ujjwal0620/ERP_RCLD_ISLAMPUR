@@ -120,6 +120,7 @@ export default function BatchManager({
     Record<string, { batchCode: string; batchName: string; status?: string }>
   >({});
   const [occupiedLoading, setOccupiedLoading] = useState(false);
+  const [singleSlotMode, setSingleSlotMode] = useState(false);
 
   useEffect(() => {
     setBatches(initialBatches);
@@ -364,9 +365,34 @@ export default function BatchManager({
     });
   }
 
-  // Legacy cell toggle (kept for compatibility) — resolves to full series pair.
+  // Legacy per-cell toggle: pair mode toggles whole series; single-slot mode toggles one cell.
   function toggleGridSlot(sel: { day: string; time: string; hour: number; workArea: SlotColumn; series: string }) {
-    toggleSeries(sel.series);
+    if (!singleSlotMode) {
+      toggleSeries(sel.series);
+      return;
+    }
+    setForm((f) => {
+      const k = selectionKey({ day: sel.day, time: sel.time, workArea: sel.workArea });
+      const exists = f.schedule.some((s) => selectionKey({ day: s.day, time: s.startTime, workArea: s.workArea || "" }) === k);
+      if (exists) {
+        return { ...f, schedule: f.schedule.filter((s) => selectionKey({ day: s.day, time: s.startTime, workArea: s.workArea || "" }) !== k) };
+      }
+      const batchFacultyName = faculty.find((x) => x.id === f.facultyId)?.name || "";
+      return {
+        ...f,
+        schedule: [...f.schedule, {
+          day: sel.day,
+          startTime: sel.time,
+          endTime: sel.time,
+          room: f.room || "",
+          note: "",
+          workArea: sel.workArea,
+          series: String(sel.series || "").toUpperCase(),
+          facultyId: f.facultyId || "",
+          facultyName: batchFacultyName,
+        }],
+      };
+    });
   }
 
   const selectedSeriesCodes = useMemo(() => {
@@ -1030,14 +1056,39 @@ export default function BatchManager({
                   <button type="button" className="secondary-action" onClick={addSlot}>+ Add manual row</button>
                 </div>
 
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 8, padding: "8px 10px", border: "1px solid #dbe3ee", borderRadius: 10, background: "#f8fafc" }}>
+                  <strong style={{ fontSize: 12, color: "#0f2745" }}>Selected Time Slots: {form.schedule.length}</strong>
+                  <span style={{ fontSize: 12, color: "#64748b" }}>({selectedSeriesCodes.length} series)</span>
+                  <label style={{ display: "inline-flex", gap: 6, alignItems: "center", fontSize: 12, fontWeight: 700, marginLeft: 8 }}>
+                    <input type="checkbox" checked={singleSlotMode} onChange={(e) => setSingleSlotMode(e.target.checked)} />
+                    Single Slot Mode (allows non-paired/odd slots)
+                  </label>
+                  <button type="button" className="secondary-action" style={{ marginLeft: "auto", padding: "4px 10px" }} onClick={() => setForm((f) => ({ ...f, schedule: [] }))} disabled={!form.schedule.length}>Clear All</button>
+                </div>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10, maxHeight: 110, overflowY: "auto" }}>
+                  {form.schedule
+                    .slice()
+                    .sort((a, b) => `${a.day}-${a.startTime}-${String(a.workArea || "")}`.localeCompare(`${b.day}-${b.startTime}-${String(b.workArea || "")}`))
+                    .map((slot, i) => {
+                      const k = selectionKey({ day: slot.day, time: slot.startTime, workArea: slot.workArea || "" });
+                      return (
+                        <span key={`${k}-${i}`} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "4px 8px", borderRadius: 999, background: "#e8f1ff", border: "1px solid #bfd7ff", fontSize: 11, fontWeight: 700, color: "#17345c" }}>
+                          {String(slot.day).slice(0, 3)} {slot.startTime} · {slot.series || slot.workArea || "Slot"}
+                          <button type="button" aria-label={`Remove ${k}`} onClick={() => setForm((f) => ({ ...f, schedule: f.schedule.filter((x) => selectionKey({ day: x.day, time: x.startTime, workArea: x.workArea || "" }) !== k) }))} style={{ border: 0, background: "transparent", cursor: "pointer", color: "#334155", fontWeight: 900 }}>×</button>
+                        </span>
+                      );
+                    })}
+                  {!form.schedule.length ? <span className="muted" style={{ fontSize: 12 }}>No slots selected yet.</span> : null}
+                </div>
+
                 <WeeklyTimetableGrid
                   occupied={occupied}
                   selectedKeys={selectedKeys}
-                  selectedSeries={selectedSeriesCodes}
-                  onToggleSeries={toggleSeries}
+                  selectedSeries={singleSlotMode ? [] : selectedSeriesCodes}
+                  onToggleSeries={singleSlotMode ? undefined : toggleSeries}
                   onToggle={toggleGridSlot}
                   title="STEP 01 — WEEKLY SERIES / TIME SLOT SELECTION"
-                  subtitle="Click any Theory or Lab cell to select the full 2-hour pair. Occupied slots are blocked across active batches."
+                  subtitle={singleSlotMode ? "Single Slot Mode: click any cell to select/unselect that slot. Occupied slots are blocked across active batches." : "Click any Theory or Lab cell to select the full 2-hour pair. Occupied slots are blocked across active batches."}
                 />
 
                 <div style={{ marginTop: 12 }}>

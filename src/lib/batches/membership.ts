@@ -115,6 +115,24 @@ export async function resolveBatchMap(ids: string[]): Promise<Map<string, {
 }
 
 /** Strict series-prefix rule: A/B -> DIPLOMA, C -> CODING, S -> SCHOOL. */
+function looksCoding(text: string): boolean {
+  const t = String(text || "").trim().toLowerCase();
+  if (!t) return false;
+  // Explicit coding courses requested by operations.
+  if (/\bsm\s*[- ]?[ivx]+\b/.test(t) || /\bsm\s*[1-6]\b/.test(t) || /\bsm[1-6]\b/.test(t)) return true;
+  if (/robotic/.test(t)) return true;
+  if (/coding|python|web\s*dev|web\s*design|full\s*stack|mern|java\b|c\+\+|c\s*lang|javascript|html|scratch|app\s*dev/.test(t)) return true;
+  return false;
+}
+
+function looksSchool(text: string): boolean {
+  const t = String(text || "").trim().toLowerCase();
+  if (!t) return false;
+  if (/school|cbse|icse|wbbse/.test(t)) return true;
+  if (/\bclass\s*(v|vi|vii|viii|ix|x|xi|xii|[5-9]|1[0-2])\b/.test(t)) return true;
+  return false;
+}
+
 export function classifyBatchCategory(
   input: { series?: unknown; code?: unknown; batchCode?: unknown; courseCode?: unknown; courseName?: unknown },
   courseCategoryMap?: Map<string, BatchCategory>,
@@ -125,24 +143,28 @@ export function classifyBatchCategory(
       ? [input.series.trim().toUpperCase()]
       : [];
   const scheduleSeries = codes.filter(Boolean);
-  for (const series of scheduleSeries) {
-    if (/^[AB]\d/i.test(series) || /^[AB]\b/i.test(series)) return "DIPLOMA";
-    if (/^C\d/i.test(series) || /^C\b/i.test(series)) return "CODING";
-    if (/^S\d/i.test(series) || /^S\b/i.test(series)) return "SCHOOL";
-  }
-  // Fallback for legacy batches with no A/B/C/S series code: course category first,
-  // then batch code prefix, then course name. Zero active batches are dropped.
-  const fallbackCourse = classifyCourseCategory({
-    code: input.courseCode,
-    name: input.courseName,
-    category: courseCategoryMap?.get(String(input.courseCode ?? "").trim().toLowerCase())
-      || courseCategoryMap?.get(String(input.courseName ?? "").trim().toLowerCase()),
-  });
-  if (fallbackCourse) return fallbackCourse;
   const code = String(input.code || input.batchCode || "").trim().toUpperCase();
-  if (/^C\d/i.test(code)) return "CODING";
-  if (/^S\d/i.test(code)) return "SCHOOL";
-  return "DIPLOMA";
+  const courseCode = String(input.courseCode ?? "").trim();
+  const courseName = String(input.courseName ?? "").trim();
+  const mapped = courseCategoryMap?.get(courseCode.toLowerCase()) || courseCategoryMap?.get(courseName.toLowerCase());
+
+  // 1) Explicit Coding (course/series) first.
+  if (scheduleSeries.some((s) => /^C\d+/i.test(s)) || /^C\d+/i.test(code)) return "CODING";
+  if (looksCoding(courseCode) || looksCoding(courseName) || looksCoding(code) || mapped === "CODING") return "CODING";
+
+  // 2) Explicit School.
+  if (scheduleSeries.some((s) => /^S\d+/i.test(s)) || /^S\d+/i.test(code)) return "SCHOOL";
+  if (looksSchool(courseCode) || looksSchool(courseName) || looksSchool(code) || mapped === "SCHOOL") return "SCHOOL";
+
+  // 3) Diploma A/B / default.
+  if (scheduleSeries.some((s) => /^[AB]\d*/i.test(s)) || /^[AB]\d*/i.test(code)) return "DIPLOMA";
+
+  const fallbackCourse = classifyCourseCategory({
+    code: courseCode,
+    name: courseName,
+    category: mapped,
+  });
+  return fallbackCourse || "DIPLOMA";
 }
 
 export function classifyCourseCategory(course: Record<string, unknown>): BatchCategory {
@@ -150,7 +172,9 @@ export function classifyCourseCategory(course: Record<string, unknown>): BatchCa
     course.category, course.courseCategory, course.type, course.stream,
     course.code, course.name,
   ].map((v) => String(v ?? "").trim().toLowerCase()).join(" ");
-  if (/coding|kids|school|robot/i.test(haystack)) return /coding|robot/i.test(haystack) ? "CODING" : "SCHOOL";
+  if (looksCoding(haystack)) return "CODING";
+  if (looksSchool(haystack) || /\bkids\b/.test(haystack)) return "SCHOOL";
+  if (/diploma|dom|dca|adca|pgdca|tally|dtp|dfa/.test(haystack)) return "DIPLOMA";
   return "DIPLOMA";
 }
 

@@ -148,8 +148,8 @@ export function classifyBatchCategory(
   const courseName = String(input.courseName ?? "").trim();
   const mapped = courseCategoryMap?.get(courseCode.toLowerCase()) || courseCategoryMap?.get(courseName.toLowerCase());
 
-  // 1) Explicit Coding (course/series) first.
-  if (scheduleSeries.some((s) => /^C\d+/i.test(s)) || /^C\d+/i.test(code)) return "CODING";
+  // 1) Explicit Coding (incl. Robotics R-series) first.
+  if (scheduleSeries.some((s) => /^[CR]\d+/i.test(s)) || /^[CR]\d+/i.test(code)) return "CODING";
   if (looksCoding(courseCode) || looksCoding(courseName) || looksCoding(code) || mapped === "CODING") return "CODING";
 
   // 2) Explicit School.

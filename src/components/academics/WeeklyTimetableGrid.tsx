@@ -9,7 +9,8 @@ import {
   type SlotColumn,
 } from "@/lib/timetable";
 
-export type OccupiedMap = Record<string, { batchCode: string; batchName: string; status?: string }>;
+export type OccupiedEntry = { batchCode: string; batchName: string; status?: string; count?: number; batches?: Array<{ batchCode: string; batchName: string; teacher?: string }> };
+export type OccupiedMap = Record<string, OccupiedEntry>;
 
 export type TimetableSelection = { day: string; time: string; hour: number; workArea: SlotColumn; series: string };
 
@@ -99,6 +100,8 @@ export default function WeeklyTimetableGrid({
           <span className="rcld-tt-leg"><i className="rcld-tt-swatch avail" /> Available</span>
           <span className="rcld-tt-leg"><i className="rcld-tt-swatch sel" /> Selected (Theory + Lab pair)</span>
           <span className="rcld-tt-leg"><i className="rcld-tt-swatch occ" /> Occupied</span>
+          <span className="rcld-tt-leg"><i className="rcld-tt-swatch robotics" /> Robotics (2H same room)</span>
+          <span className="rcld-tt-leg"><i className="rcld-tt-swatch school" /> School (concurrent)</span>
         </div>
       </div>
 
@@ -109,9 +112,9 @@ export default function WeeklyTimetableGrid({
               <th className="rcld-tt-day-col">DAY</th>
               <th className="rcld-tt-time-col">TIME</th>
               {SLOT_COLUMNS.map((col) => (
-                <th key={col} className={`rcld-tt-wa ${col === "T1" || col === "T2" ? "theory" : "lab"}`}>
-                  <div className="rcld-tt-wa-main">{col}</div>
-                  <div className="rcld-tt-wa-sub">{col === "T1" || col === "T2" ? "THEORY" : "LAB / PRACTICAL"}</div>
+                <th key={col} className={`rcld-tt-wa ${col === "T1" || col === "T2" ? "theory" : col === "ROBOTICS" ? "robotics" : "lab"}`} title={col === "ROBOTICS" ? "Robotics Room — 2 Hrs Theory & Lab in Same Room" : undefined}>
+                  <div className="rcld-tt-wa-main">{col === "ROBOTICS" ? "ROB" : col}</div>
+                  <div className="rcld-tt-wa-sub">{col === "ROBOTICS" ? "ROBOTICS · 2H" : col === "T1" || col === "T2" ? "THEORY" : "LAB / PRACTICAL"}</div>
                 </th>
               ))}
             </tr>
@@ -137,14 +140,17 @@ export default function WeeklyTimetableGrid({
                       ? (occupied[keyOf(pair.theorySlot.day, pair.theorySlot.time, pair.theorySlot.slot)]
                         || occupied[keyOf(pair.labSlot.day, pair.labSlot.time, pair.labSlot.slot)])
                       : undefined;
-                    const occ = selfOcc || pairOcc;
+                    const isSchoolSlot = /^S\d+/i.test(String(series || ""));
+                    // School S-series permits concurrent batches; show a teal count badge and never lock.
+                    const occ = isSchoolSlot ? undefined : (selfOcc || pairOcc);
+                    const schoolInfo = isSchoolSlot ? (selfOcc || pairOcc) : undefined;
                     const isSelected = selectedCellKeys.has(k) || selectedSeriesSet.has(String(series).toUpperCase());
                     const isHoverPair = !readOnly && !occ && hoverSeries === String(series).toUpperCase();
-                    const kind = col === "T1" || col === "T2" ? "theory" : "lab";
+                    const kind = col === "ROBOTICS" ? "robotics" : col === "T1" || col === "T2" ? "theory" : "lab";
                     const cls = [
                       "rcld-tt-cell",
                       kind,
-                      occ ? "occupied" : "available",
+                      isSchoolSlot ? "school-shared" : occ ? "occupied" : "available",
                       isSelected ? "selected" : "",
                       isHoverPair ? "pair-hover" : "",
                       readOnly || occ ? "readonly" : "clickable",
@@ -153,11 +159,13 @@ export default function WeeklyTimetableGrid({
                     const pairedOther = pair
                       ? (kind === "theory" ? pair.labSlot : pair.theorySlot)
                       : null;
-                    const title = occ
-                      ? `Occupied by ${occ.batchCode}${occ.batchName ? ` (${occ.batchName})` : ""}${pairOcc && !selfOcc ? " (paired slot locked)" : ""}`
-                      : pair
-                        ? `${series} ${kind === "theory" ? "Theory" : "Lab"} (${day} ${row.time} ${col}) — click to select full pair: Theory ${pair.theorySlot.time} (${pair.theorySlot.slot}) + Lab ${pair.labSlot.time} (${pair.labSlot.slot})`
-                        : `Select ${series} (${day} ${row.time} ${col})`;
+                    const title = isSchoolSlot
+                      ? `${series} — ${schoolInfo?.count || 0} School batch(es)${schoolInfo?.batches?.length ? `: ${schoolInfo.batches.map((b) => `${b.batchCode}${b.teacher ? ` (${b.teacher})` : ""}`).join(", ")}` : ""} — click to add another concurrent batch`
+                      : occ
+                        ? `Occupied by ${occ.batchCode}${occ.batchName ? ` (${occ.batchName})` : ""}${pairOcc && !selfOcc ? " (paired slot locked)" : ""}`
+                        : pair
+                          ? `${series} ${kind === "robotics" ? "2h same-room Theory+Lab" : kind === "theory" ? "Theory" : "Lab"} (${day} ${row.time} ${col}) — click to select full pair: ${pair.theorySlot.time} (${pair.theorySlot.slot}) + ${pair.labSlot.time} (${pair.labSlot.slot})`
+                          : `Select ${series} (${day} ${row.time} ${col})`;
 
                     return (
                       <td key={col} className={cls}>
@@ -173,18 +181,20 @@ export default function WeeklyTimetableGrid({
                           onClick={() => handleClick({ day, time: row.time, hour: row.hour, workArea: col, series })}
                         >
                           <span className="rcld-tt-series">{series}</span>
-                          {occ ? (
+                          {isSchoolSlot ? (
+                            <span className="rcld-tt-school-count" title={title}>{series} · {schoolInfo?.count || 0} Batch{schoolInfo?.count === 1 ? "" : "es"}</span>
+                          ) : occ ? (
                             <span className="rcld-tt-occ">{occ.batchCode || "Occupied"}</span>
                           ) : isSelected ? (
-                            <span className={`rcld-tt-picked ${kind}`}>{kind === "theory" ? "✓ Theory" : "✓ Lab (Auto)"}</span>
+                            <span className={`rcld-tt-picked ${kind}`}>{kind === "robotics" ? "✓ Robotics (2h Theory+Lab)" : kind === "theory" ? "✓ Theory" : "✓ Lab (Auto)"}</span>
                           ) : isHoverPair ? (
-                            <span className="rcld-tt-pairhint">{kind === "theory" ? "Theory + Lab" : "Lab + Theory"}</span>
+                            <span className="rcld-tt-pairhint">{kind === "robotics" ? "2h Same Room" : kind === "theory" ? "Theory + Lab" : "Lab + Theory"}</span>
                           ) : (
                             <span className="rcld-tt-free">Available</span>
                           )}
-                          {!occ && pairedOther && (isSelected || isHoverPair) ? (
+                          {!occ && !isSchoolSlot && pairedOther && (isSelected || isHoverPair) ? (
                             <span className="rcld-tt-paired-with">
-                              {kind === "theory" ? `Lab ${pairedOther.time}` : `Theory ${pairedOther.time}`}
+                              {kind === "robotics" ? "2h Theory + Lab" : kind === "theory" ? `Lab ${pairedOther.time}` : `Theory ${pairedOther.time}`}
                             </span>
                           ) : null}
                         </button>
@@ -197,7 +207,7 @@ export default function WeeklyTimetableGrid({
           </tbody>
         </table>
       </div>
-      {!readOnly && <p className="rcld-tt-hint">Click any Theory or Lab cell to select the full series pair (Theory + Lab auto-selected together). Occupied cells are locked and cannot be double-booked.</p>}
+      {!readOnly && <p className="rcld-tt-hint">Click any Theory, Lab or Robotics cell to select its full series pair. A/B/C/R and Robotics cells are exclusive; School S cells allow concurrent batches with different teachers.</p>}
     </div>
   );
 }

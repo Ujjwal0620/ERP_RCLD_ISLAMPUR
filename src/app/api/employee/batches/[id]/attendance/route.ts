@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
-import { requireUser } from "@/lib/auth";
+import { requireUser, type SessionUser } from "@/lib/auth";
 import { hasPermission } from "@/lib/rbac";
 import { canEmployeeAccessBatch } from "@/lib/employee/day-batches";
 import { batchMembershipFilter, type BatchLike } from "@/lib/academics/student-batches";
@@ -18,10 +18,10 @@ function canAccessBatch(user: { role?: string; employeeId?: string; id?: string;
 }
 
 function canManageBatchAttendance(user: { role?: string; permissions?: string[] }) {
-  return hasPermission(user as any, "courses.manage") || hasPermission(user as any, "attendance.manage_all");
+  return hasPermission(user as Pick<SessionUser, "role" | "permissions"> | null | undefined, "courses.manage") || hasPermission(user as Pick<SessionUser, "role" | "permissions"> | null | undefined, "attendance.manage_all");
 }
 function canMarkBatchAttendance(user: { role?: string; permissions?: string[] }) {
-  return canManageBatchAttendance(user) || hasPermission(user as any, "batches.attendance");
+  return canManageBatchAttendance(user) || hasPermission(user as Pick<SessionUser, "role" | "permissions"> | null | undefined, "batches.attendance");
 }
 
 async function resolveEmployee(user: { employeeId?: string; employeeCode?: string; email?: string }) {

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { jwtVerify } from "jose";
+import { verifySessionTokenEdge } from "@/lib/auth-edge";
 
 const COOKIE = "rcld_session";
 
@@ -8,18 +8,8 @@ type SessionPayload = { role?: string; sv?: number; sub?: string; eid?: string }
 async function readSession(request: NextRequest): Promise<SessionPayload | null> {
   const token = request.cookies.get(COOKIE)?.value;
   if (!token) return null;
-  try {
-    const secret = process.env.AUTH_SECRET;
-    if (!secret || secret.length < 32) return null;
-    const { payload } = await jwtVerify(token, new TextEncoder().encode(secret), {
-      issuer: "rcld-islampur-erp",
-      audience: "rcld-staff",
-      algorithms: ["HS256"],
-    });
-    return payload as SessionPayload;
-  } catch {
-    return null;
-  }
+  const payload = await verifySessionTokenEdge(token);
+  return payload as SessionPayload | null;
 }
 
 function normalizeRole(role: unknown) {

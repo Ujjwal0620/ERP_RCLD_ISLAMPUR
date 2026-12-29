@@ -39,16 +39,35 @@ export async function GET(request: Request) {
       .select("code batchCode name status schedule")
       .lean();
 
-    const occupied: Record<string, OccupiedEntry> = {};
-    const byConflictKey = new Map<string, OccupiedEntry>();
+    type OccupiedDetailed = OccupiedEntry & { count: number; batches: Array<{ batchCode: string; batchName: string; teacher?: string }> };
+    const occupied: Record<string, OccupiedDetailed> = {};
+    const byConflictKey = new Map<string, OccupiedDetailed>();
+    const schoolByConflictKey = new Map<string, OccupiedDetailed>();
+
+    const addEntry = (map: Map<string, OccupiedDetailed> | Record<string, OccupiedDetailed>, key: string, entry: OccupiedDetailed, isSchool: boolean) => {
+      const existing = map instanceof Map ? map.get(key) : (map as Record<string, OccupiedDetailed>)[key];
+      if (!existing) {
+        const value = { ...entry, count: 1, batches: [entry] };
+        if (map instanceof Map) map.set(key, value); else (map as Record<string, OccupiedDetailed>)[key] = value;
+        return;
+      }
+      existing.count += 1;
+      if (!existing.batches.some((b) => b.batchCode === entry.batchCode)) existing.batches.push(entry);
+      if (!isSchool) existing.batches = [entry]; // exclusive room: last writer wins for display
+      existing.batchCode = entry.batchCode;
+      existing.batchName = entry.batchName;
+      existing.status = entry.status;
+    };
 
     for (const batch of batches) {
       const id = String(batch._id);
       if (excludeId && id === excludeId) continue;
-      const entry: OccupiedEntry = {
+      const entry: OccupiedDetailed = {
         batchCode: String(batch.code || batch.batchCode || ""),
         batchName: String(batch.name || ""),
         status: String(batch.status || ""),
+        count: 1,
+        batches: [],
       };
       const schedule = Array.isArray(batch.schedule) ? batch.schedule : [];
       for (const slot of schedule as Array<Record<string, unknown>>) {
@@ -56,23 +75,30 @@ export async function GET(request: Request) {
         const time = String(slot.startTime || slot.time || "").trim();
         const workArea = String(slot.workArea || "").trim();
         if (!day || !time || !workArea) continue;
-        // Exact key used by the grid for this stored slot.
-        occupied[timetableCellKey(day, time, workArea)] ??= entry;
-        // Normalised key (start time parsed to minutes) used for equivalence.
-        byConflictKey.set(slotConflictKey(day, time, workArea), entry);
+        const series = String(slot.series || "").trim().toUpperCase();
+        const isSchool = /^S\d+/i.test(series) || /^S\d+/i.test(entry.batchCode);
+        const item = { ...entry, teacher: String(slot.facultyName || batch.facultyName || "") || undefined };
+        const gridKey = timetableCellKey(day, time, workArea);
+        const conflictKey = slotConflictKey(day, time, workArea);
+        if (isSchool) {
+          addEntry(occupied, gridKey, item, true);
+          addEntry(schoolByConflictKey, conflictKey, item, true);
+        } else {
+          addEntry(occupied, gridKey, item, false);
+          addEntry(byConflictKey, conflictKey, item, false);
+        }
       }
     }
 
     // Map equivalent start-time labels onto the grid's own labels so, e.g., a
     // legacy "09:00" slot also locks the "9 AM – 10 AM" cell.
-    if (byConflictKey.size) {
-      for (const row of generateWeeklyGrid()) {
-        for (const col of SLOT_COLUMNS) {
-          const closeKey = slotConflictKey(row.day, row.time, col);
-          const match = byConflictKey.get(closeKey);
-          if (!match) continue;
-          occupied[timetableCellKey(row.day, row.time, col)] ??= match;
-        }
+    for (const row of generateWeeklyGrid()) {
+      for (const col of SLOT_COLUMNS) {
+        const closeKey = slotConflictKey(row.day, row.time, col);
+        const match = byConflictKey.get(closeKey) || schoolByConflictKey.get(closeKey);
+        if (!match) continue;
+        const gridKey = timetableCellKey(row.day, row.time, col);
+        if (!occupied[gridKey]) occupied[gridKey] = { ...match, batches: [...match.batches] };
       }
     }
 

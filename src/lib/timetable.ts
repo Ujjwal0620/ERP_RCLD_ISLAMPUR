@@ -1,5 +1,5 @@
 export const WEEK_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] as const;
-export const SLOT_COLUMNS = ["T1", "T2", "L1/L2", "L3/L4"] as const;
+export const SLOT_COLUMNS = ["T1", "T2", "L1/L2", "L3/L4", "ROBOTICS"] as const;
 export type SlotColumn = (typeof SLOT_COLUMNS)[number];
 export type TimetableCell = { day: string; hour: number; time: string; slots: Record<SlotColumn, string> };
 
@@ -34,6 +34,9 @@ const timeLabel = (hour: number) => {
 };
 
 export function slotKindOf(slot: SlotColumn): SeriesSlotKind {
+  // ROBOTICS is a same-room 2-hour block (first hour theory, second lab) handled
+  // specially by pair-building logic. Default to THEORY for compatibility.
+  if (slot === "ROBOTICS") return "THEORY";
   return slot === "T1" || slot === "T2" ? "THEORY" : "LAB";
 }
 
@@ -100,11 +103,16 @@ export function generateWeeklyGrid(): TimetableCell[] {
         values = [`A${theory}`, `B${theory}`, `A${lab}`, `B${lab}`];
       }
 
+      // Robotics: 5 consecutive 2-hour blocks per day, same ROBOTICS room for both hours.
+      // R1-R5 Mon, R6-R10 Tue, ..., R31-R35 Sun.
+      const roboticsBlock = Math.floor(hour / 2); // 0..4
+      const roboticsSeries = `R${1 + dayIndex * 5 + roboticsBlock}`;
+
       rows.push({
         day: WEEK_DAYS[dayIndex],
         hour,
         time: timeLabel(hour),
-        slots: { T1: values[0], T2: values[1], "L1/L2": values[2], "L3/L4": values[3] },
+        slots: { T1: values[0], T2: values[1], "L1/L2": values[2], "L3/L4": values[3], ROBOTICS: roboticsSeries },
       });
     }
   }
@@ -127,7 +135,10 @@ function buildSeriesPairIndex(): Map<string, SeriesPair> {
     for (const col of SLOT_COLUMNS) {
       const series = String(row.slots[col] || "").trim().toUpperCase();
       if (!series) continue;
-      const entry: SeriesSlot = { day: row.day, time: row.time, hour: row.hour, slot: col, series, kind: slotKindOf(col) };
+      let kind = slotKindOf(col);
+      // Robotics uses same room column for both hours; kind is resolved after grouping.
+      if (col === "ROBOTICS") kind = "THEORY";
+      const entry: SeriesSlot = { day: row.day, time: row.time, hour: row.hour, slot: col, series, kind };
       const list = bySeries.get(series) || [];
       list.push(entry);
       bySeries.set(series, list);
@@ -136,8 +147,16 @@ function buildSeriesPairIndex(): Map<string, SeriesPair> {
 
   const index = new Map<string, SeriesPair>();
   for (const [series, slots] of bySeries.entries()) {
-    const theory = slots.find((s) => s.kind === "THEORY");
-    const lab = slots.find((s) => s.kind === "LAB");
+    let theory = slots.find((s) => s.kind === "THEORY");
+    let lab = slots.find((s) => s.kind === "LAB");
+
+    // Robotics same-room pair: two ROBOTICS slots, consecutive hours.
+    if ((!theory || !lab) && slots.length === 2 && slots.every((s) => s.slot === "ROBOTICS")) {
+      const orderedSlots = slots.slice().sort((a, b) => a.hour - b.hour);
+      theory = { ...orderedSlots[0], kind: "THEORY" };
+      lab = { ...orderedSlots[1], kind: "LAB" };
+    }
+
     if (!theory || !lab) continue;
     // Defensive: a valid RCLD series is exactly 1 theory + 1 lab.
     if (slots.length !== 2) continue;
@@ -175,6 +194,12 @@ export function formatSeriesPairLabel(seriesCode: string): string {
   const pair = getSeriesPair(seriesCode);
   if (!pair) return String(seriesCode || "").trim().toUpperCase();
   const dayShort = pair.day.slice(0, 3);
+  if (pair.series.startsWith("R")) {
+    return `${pair.series} — ${dayShort} · 2 Hrs Theory + Lab in Robotics Room (${pair.combinedTimeRange})`;
+  }
+  if (pair.series.startsWith("S")) {
+    return `${pair.series} — ${dayShort} · Theory ${pair.theorySlot.time} (${pair.theorySlot.slot}) + Lab ${pair.labSlot.time} (${pair.labSlot.slot}) · Concurrent batches allowed`;
+  }
   return `${pair.series} — ${dayShort} · Theory ${pair.theorySlot.time} (${pair.theorySlot.slot}) + Lab ${pair.labSlot.time} (${pair.labSlot.slot})`;
 }
 

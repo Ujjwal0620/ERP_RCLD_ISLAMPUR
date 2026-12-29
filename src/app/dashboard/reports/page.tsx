@@ -7,6 +7,12 @@ const reports = [
     description: "Daily / monthly / yearly faculty-wise target vs collection sheet with office targets, reconciliation, print and Excel export.",
     badge: "Live",
   },
+  {
+    href: "/dashboard/reports/teacher-batch-attendance",
+    title: "Teacher Batch & Attendance Register",
+    description: "Teacher, date and category filters with a side-by-side daily attendance spreadsheet, print view and Excel export.",
+    badge: "Live",
+  },
 ];
 
 export default function Page() {

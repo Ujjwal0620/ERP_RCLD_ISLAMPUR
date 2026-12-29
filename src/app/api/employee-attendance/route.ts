@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
-import { requireUser } from "@/lib/auth";
+import { requireUser, type SessionUser } from "@/lib/auth";
 import { hasPermission } from "@/lib/rbac";
 import Employee from "@/models/Employee";
 import EmployeeAttendance from "@/models/EmployeeAttendance";
@@ -22,9 +22,9 @@ function calculateTimes(record: Rec | null | undefined, at = new Date()) {
 }
 function hasOpenOut(record: Rec | null | undefined) { return (((record?.outTimes as Rec[]) || []).some((x) => !x.end)); }
 function hasOpenBreak(record: Rec | null | undefined) { return (((record?.breaks as Rec[]) || []).some((x) => !x.end)); }
-function canManage(user: { role?: string; permissions?: string[] } | null | undefined) { return hasPermission(user as any, "attendance.manage_all"); }
-function canMarkOwn(user: { role?: string; permissions?: string[] } | null | undefined) { return canManage(user) || hasPermission(user as any, "attendance.mark_own"); }
-function canViewOwn(user: { role?: string; permissions?: string[] } | null | undefined) { return canManage(user) || hasPermission(user as any, "attendance.view_own") || canMarkOwn(user); }
+function canManage(user: { role?: string; permissions?: string[] } | null | undefined) { return hasPermission(user as Pick<SessionUser, "role" | "permissions"> | null | undefined, "attendance.manage_all"); }
+function canMarkOwn(user: { role?: string; permissions?: string[] } | null | undefined) { return canManage(user) || hasPermission(user as Pick<SessionUser, "role" | "permissions"> | null | undefined, "attendance.mark_own"); }
+function canViewOwn(user: { role?: string; permissions?: string[] } | null | undefined) { return canManage(user) || hasPermission(user as Pick<SessionUser, "role" | "permissions"> | null | undefined, "attendance.view_own") || canMarkOwn(user); }
 
 async function resolveEmployeeId(user: { employeeId?: string; employeeCode?: string; email?: string; role?: string }) {
   const direct = String(user.employeeId || "").trim();

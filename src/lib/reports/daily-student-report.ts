@@ -50,12 +50,12 @@ export type ReportCategory = "DIPLOMA" | "CODING" | "SCHOOL";
 export const REPORT_CATEGORIES: ReportCategory[] = ["DIPLOMA", "CODING", "SCHOOL"];
 export const CATEGORY_LABELS: Record<ReportCategory, string> = {
   DIPLOMA: "Diploma (A/B)",
-  CODING: "Coding (C · SM I–VI, Robotics)",
+  CODING: "Coding (C / Robotics · SM I–VI)",
   SCHOOL: "School (S)",
 };
 export const SERIES_BOUNDS: Record<ReportCategory, string> = {
   DIPLOMA: "A1–A48, B1–B48",
-  CODING: "C1–C20",
+  CODING: "C1–C20 / R1–R35",
   SCHOOL: "S1–S24",
 };
 

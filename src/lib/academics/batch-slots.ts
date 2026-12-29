@@ -65,6 +65,13 @@ export function slotConflictKey(day: unknown, startTime: unknown, workArea: unkn
   return `${compact(day)}__${start === null ? compact(startTime) : start}__${compact(workArea)}`;
 }
 
+export function isSchoolSeries(series: unknown): boolean {
+  return /^S\d+/i.test(String(series ?? "").trim());
+}
+export function isRoboticsSeries(series: unknown): boolean {
+  return /^R\d+/i.test(String(series ?? "").trim());
+}
+
 /**
  * Only batches that can actually hold a live timetable occupy a slot.
  * Completed/cancelled batches must not lock a timetable cell forever. A legacy
@@ -91,13 +98,18 @@ export async function findBatchScheduleConflicts(input: {
   excludeId?: string | null;
   facultyId?: string | null;
 }): Promise<BatchScheduleConflicts> {
-  const wantedSlots = new Map<string, { day: string; startTime: string; workArea: string }>();
+  const wantedSlots = new Map<string, { day: string; startTime: string; workArea: string; series: string }>();
   for (const slot of input.schedule) {
     const day = String(slot.day ?? "").trim();
     const startTime = String(slot.startTime ?? "").trim();
     const workArea = String(slot.workArea ?? "").trim();
     if (!day || !startTime || !workArea) continue;
-    wantedSlots.set(slotConflictKey(day, startTime, workArea), { day, startTime, workArea });
+    wantedSlots.set(slotConflictKey(day, startTime, workArea), {
+      day,
+      startTime,
+      workArea,
+      series: String(slot.series ?? "").trim().toUpperCase(),
+    });
   }
 
   const batchFacultyId = String(input.facultyId ?? "").trim();
@@ -158,7 +170,14 @@ export async function findBatchScheduleConflicts(input: {
       if (!day || !startTime) continue;
 
       const key = slotConflictKey(day, startTime, workArea);
-      if (workArea && wantedSlots.has(key)) {
+      const seriesCode = String(slot.series ?? "").trim().toUpperCase();
+      const wanted = wantedSlots.get(key);
+      // School (S-series) allows multiple batches in the same room/slot with different teachers.
+      // Keep A/B/C/R (incl. Robotics) strictly exclusive by room/slot.
+      const existingIsSchool = /^S\d+/i.test(seriesCode);
+      const wantedIsSchool = /^S\d+/i.test(String(wanted?.series ?? ""));
+      const isSchoolRoomShare = existingIsSchool && wantedIsSchool;
+      if (workArea && wanted && !isSchoolRoomShare) {
         const dedupe = `${key}__${batchCode}`;
         if (!seenSlot.has(dedupe)) {
           seenSlot.add(dedupe);
@@ -167,7 +186,7 @@ export async function findBatchScheduleConflicts(input: {
             time: startTime,
             startTime,
             workArea,
-            series: String(slot.series ?? ""),
+            series: seriesCode,
             batchCode,
             batchName,
           });

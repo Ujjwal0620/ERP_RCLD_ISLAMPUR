@@ -237,6 +237,7 @@ function sumRows(rows: SynopticRow[], key: string, label: string, kind: Synoptic
 function isCodingCourse(codeOrName: string): boolean {
   const v = upper(codeOrName).replace(/\s+/g, "");
   if (!v) return false;
+  if (/^R\d+$/.test(v)) return true; // Robotics series R1-R35
   if (v.includes("ROBOT")) return true;
   if (v.includes("CODING")) return true;
   if (v === "KIDS") return true;

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import WeeklyTimetableGrid, {
   selectionKey,
+  type OccupiedEntry,
 } from "@/components/academics/WeeklyTimetableGrid";
 import {
   expandSeriesToScheduleSlots,
@@ -116,9 +117,7 @@ export default function BatchManager({
   const [detail, setDetail] = useState<BatchRow | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<BatchRow | null>(null);
   const [deleteError, setDeleteError] = useState("");
-  const [occupied, setOccupied] = useState<
-    Record<string, { batchCode: string; batchName: string; status?: string }>
-  >({});
+  const [occupied, setOccupied] = useState<Record<string, OccupiedEntry>>({});
   const [occupiedLoading, setOccupiedLoading] = useState(false);
   const [singleSlotMode, setSingleSlotMode] = useState(false);
 
@@ -145,10 +144,7 @@ export default function BatchManager({
         cache: "no-store",
       });
       const data = (await res.json().catch(() => ({}))) as {
-        occupied?: Record<
-          string,
-          { batchCode: string; batchName: string; status?: string }
-        >;
+        occupied?: Record<string, OccupiedEntry>;
       };
       if (res.ok && data.occupied) setOccupied(data.occupied);
     } finally {
@@ -339,7 +335,7 @@ export default function BatchManager({
     }));
   }
 
-    function toggleSeries(seriesCode: string) {
+  function toggleSeries(seriesCode: string) {
     const code = String(seriesCode || "").trim().toUpperCase();
     if (!code) return;
     setForm((f) => {
@@ -1016,7 +1012,7 @@ export default function BatchManager({
                       Weekly series / time slot selection (Theory + Lab pair)
                     </h4>
                     <p style={{ margin: 0 }}>
-                      Click any <b>Theory</b> or <b>Lab</b> cell to select the full series pair. The paired Lab/Theory slot is auto-selected and locked together. Occupied slots are blocked across active batches.
+                      Click any <b>Theory</b>, <b>Lab</b> or <b>Robotics (2H)</b> cell to select the full paired series. Occupied A/B/C/R slots are locked; School (S) slots allow concurrent batches with different teachers.
                     </p>
                   </div>
                   <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -1043,11 +1039,18 @@ export default function BatchManager({
                       <option value="">Select series… (selecting adds BOTH Theory + Lab)</option>
                       {allSeriesOptions.map((p) => {
                         const selected = selectedSeriesCodes.includes(p.series);
-                        const occ = occupied[selectionKey({ day: p.theorySlot.day, time: p.theorySlot.time, workArea: p.theorySlot.slot })]
-                          || occupied[selectionKey({ day: p.labSlot.day, time: p.labSlot.time, workArea: p.labSlot.slot })];
+                        const isSchool = /^S\d+/i.test(p.series);
+                        const occ = isSchool ? undefined : (
+                          occupied[selectionKey({ day: p.theorySlot.day, time: p.theorySlot.time, workArea: p.theorySlot.slot })]
+                          || occupied[selectionKey({ day: p.labSlot.day, time: p.labSlot.time, workArea: p.labSlot.slot })]
+                        );
+                        const schoolInfo = isSchool ? (
+                          occupied[selectionKey({ day: p.theorySlot.day, time: p.theorySlot.time, workArea: p.theorySlot.slot })]
+                          || occupied[selectionKey({ day: p.labSlot.day, time: p.labSlot.time, workArea: p.labSlot.slot })]
+                        ) : undefined;
                         return (
                           <option key={p.series} value={p.series} disabled={!!occ && !selected}>
-                            {formatSeriesPairLabel(p.series)}{occ && !selected ? ` — OCCUPIED (${occ.batchCode})` : selected ? " — selected (click to remove)" : ""}
+                            {formatSeriesPairLabel(p.series)}{occ && !selected ? ` — OCCUPIED (${occ.batchCode})` : isSchool && schoolInfo?.count ? ` — ${schoolInfo.count} concurrent batch(es)` : selected ? " — selected (click to remove)" : ""}
                           </option>
                         );
                       })}
@@ -1088,7 +1091,7 @@ export default function BatchManager({
                   onToggleSeries={singleSlotMode ? undefined : toggleSeries}
                   onToggle={toggleGridSlot}
                   title="STEP 01 — WEEKLY SERIES / TIME SLOT SELECTION"
-                  subtitle={singleSlotMode ? "Single Slot Mode: click any cell to select/unselect that slot. Occupied slots are blocked across active batches." : "Click any Theory or Lab cell to select the full 2-hour pair. Occupied slots are blocked across active batches."}
+                  subtitle={singleSlotMode ? "Single Slot Mode: click any cell to select/unselect that slot. A/B/C/R slots are exclusive; School S slots allow concurrent batches." : "Click any Theory, Lab or Robotics cell to select the full 2-hour pair. A/B/C/R exclusivity is enforced; School S allows concurrent batches."}
                 />
 
                 <div style={{ marginTop: 12 }}>
